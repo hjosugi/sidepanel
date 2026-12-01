@@ -232,6 +232,7 @@ body.busy #progress {
 #notice {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 6px 8px 6px 12px;
@@ -243,14 +244,15 @@ body.busy #progress {
   display: none;
 }
 #notice-text {
-  flex: 1;
+  flex: 1 1 14em;
   min-width: 0;
 }
 #notice-desktop,
 #notice-open {
   flex: none;
   width: auto;
-  height: 24px;
+  height: auto;
+  min-height: 24px;
   padding: 0 8px;
   border-radius: 12px;
   background: var(--bg);
@@ -261,7 +263,8 @@ body.busy #progress {
 #notice-close {
   flex: none;
   width: 24px;
-  height: 24px;
+  height: auto;
+  min-height: 24px;
   font-size: 16px;
 }
 

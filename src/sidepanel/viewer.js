@@ -1,4 +1,5 @@
 import { getLang, LANGS, setLang, t } from '../shared/i18n.js';
+import { getLoginRecovery } from '../shared/login.js';
 import {
   MAX_PINS,
   normalizeSettings,
@@ -13,21 +14,10 @@ import { createCookieBridge } from './cookies.js';
 import { createDock } from './dock.js';
 import { watchPanelFrames } from './net.js';
 
-const LOGIN_HOSTS = [
-  'accounts.google.com',
-  'login.microsoftonline.com',
-  'login.live.com',
-  'appleid.apple.com',
-  'signin.aws.amazon.com',
-];
 const ALLOW =
   'autoplay; clipboard-read; clipboard-write; encrypted-media; fullscreen; picture-in-picture; ' +
   'microphone; camera; geolocation; display-capture; web-share; screen-wake-lock; storage-access; ' +
   'publickey-credentials-get; publickey-credentials-create';
-
-function isLoginHost(host) {
-  return LOGIN_HOSTS.some((login) => host === login || host.endsWith(`.${login}`));
-}
 
 export function createViewer({
   settings: initialSettings,
@@ -163,7 +153,9 @@ export function createViewer({
       ua.title = label;
       ua.setAttribute('aria-label', label);
     }
-    const pinned = Boolean(page && matchPin(settings.pins, page.url));
+    const pinned = Boolean(
+      page && matchPin(settings.pins, page.loginRecovery?.returnUrl || page.url),
+    );
     pin.disabled = !page || (!pinned && settings.pins.length >= MAX_PINS);
     pin.setAttribute('aria-pressed', String(pinned));
     pin.title = t(pinned ? 'pin.remove' : 'pin.add');
@@ -248,7 +240,7 @@ export function createViewer({
   }
 
   function saveLast(page) {
-    writeLocal('last', { url: page.url, name: page.name });
+    writeLocal('last', { url: page.loginRecovery?.returnUrl || page.url, name: page.name });
   }
 
   function setActive(page) {
@@ -313,6 +305,8 @@ export function createViewer({
       notice: null,
       httpStatus: null,
       failedUrl: '',
+      pendingUrl: '',
+      loginRecovery: null,
     };
     pages.set(page.id, page);
     iframe.addEventListener('load', () => {
@@ -332,7 +326,7 @@ export function createViewer({
     for (const page of pages.values()) {
       let current;
       try {
-        current = new URL(page.url);
+        current = new URL(page.loginRecovery?.returnUrl || page.url);
       } catch {
         continue;
       }
@@ -365,9 +359,11 @@ export function createViewer({
     page.url = url;
     page.name = name;
     page.title = '';
-    page.notice = null;
+    page.loginRecovery = getLoginRecovery(url);
+    page.notice = page.loginRecovery ? 'login' : null;
     page.httpStatus = null;
     page.failedUrl = '';
+    page.pendingUrl = '';
     page.canGoBack = false;
     page.canGoForward = false;
     page.iframe.classList.remove('loaded');
@@ -398,7 +394,7 @@ export function createViewer({
 
     const page = reusablePage(url);
     if (page) {
-      if (force || (page.url !== url && shouldNavigate(page, url))) {
+      if (force || (page.url !== url && (page.loginRecovery || shouldNavigate(page, url)))) {
         navigate(page, url, name);
       } else {
         if (name) page.name = name;
@@ -438,7 +434,9 @@ export function createViewer({
   function reloadActive() {
     const page = active();
     if (!page) return;
-    if (page.notice === 'http' || page.notice === 'error') {
+    if (page.loginRecovery) {
+      navigate(page, page.loginRecovery.returnUrl, page.name);
+    } else if (page.notice === 'http' || page.notice === 'error') {
       page.iframe.src = page.url;
       setBusy(true);
       clearNotice(page);
@@ -448,13 +446,21 @@ export function createViewer({
   }
 
   function handlePage(page, data) {
+    if (data.type === 'navigating') {
+      page.pendingUrl = data.url || '';
+      return;
+    }
     if (data.type === 'page') {
+      page.pendingUrl = '';
+      page.loginRecovery = getLoginRecovery(
+        data.url || page.url,
+        page.loginRecovery || { returnUrl: page.url },
+      );
       page.url = data.url || page.url;
       page.title = data.title || '';
       page.canGoBack = Boolean(data.canGoBack);
       page.canGoForward = Boolean(data.canGoForward);
-      const host = hostOf(page.url);
-      if (isLoginHost(host)) {
+      if (page.loginRecovery) {
         setNotice(page, 'login');
       } else if (data.challenge) {
         setNotice(page, 'challenge');
@@ -496,7 +502,11 @@ export function createViewer({
   });
 
   function pageForUrl(url) {
-    return [...pages.values()].find((page) => page.url === url || page.failedUrl === url) ?? null;
+    return (
+      [...pages.values()].find(
+        (page) => page.url === url || page.failedUrl === url || page.pendingUrl === url,
+      ) ?? null
+    );
   }
 
   function postToPage(page, message) {
@@ -508,22 +518,28 @@ export function createViewer({
   }
 
   watchPanelFrames({
+    onRedirect(from, to) {
+      const page = pageForUrl(from);
+      if (page) handlePage(page, { type: 'page', url: to });
+    },
     onNestedBlocked(url) {
       for (const page of pages.values()) postToPage(page, { type: 'nested-blocked', url });
     },
     onHttpError(url, status) {
       const page = pageForUrl(url);
       if (!page) return;
+      if (page.url !== url) handlePage(page, { type: 'page', url });
       page.failedUrl = url;
       page.url = url;
-      setNotice(page, 'http', { status });
+      setNotice(page, page.loginRecovery ? 'login' : 'http', { status });
       if (page === active()) setBusy(false);
     },
     onNetworkError(url) {
       const page = pageForUrl(url);
       if (!page) return;
+      if (page.url !== url) handlePage(page, { type: 'page', url });
       page.failedUrl = url;
-      setNotice(page, 'error');
+      setNotice(page, page.loginRecovery ? 'login' : 'error');
       if (page === active()) setBusy(false);
     },
   });
@@ -532,7 +548,7 @@ export function createViewer({
 
   async function togglePin(page, current) {
     if (!current && !page) return;
-    const pin = current ?? { url: page.url, name: pageText(page) };
+    const pin = current ?? { url: page.loginRecovery?.returnUrl || page.url, name: pageText(page) };
     settings = await setSettings(({ pins }) => {
       if (current) return { pins: pins.filter((item) => item.url !== pin.url) };
       if (pins.length >= MAX_PINS || matchPin(pins, pin.url)) return {};
@@ -547,7 +563,7 @@ export function createViewer({
 
   pin.addEventListener('click', () => {
     const page = active();
-    if (page) togglePin(page, matchPin(settings.pins, page.url));
+    if (page) togglePin(page, matchPin(settings.pins, page.loginRecovery?.returnUrl || page.url));
   });
 
   const openOptions = () => chrome.runtime.openOptionsPage().catch(() => {});
@@ -603,13 +619,14 @@ export function createViewer({
     const page = active();
     if (!page || page.moving) return;
     const url = page.url;
+    const tabUrl = page.loginRecovery?.tabUrl || url;
     actionError.hidden = true;
     if (move) {
       page.moving = true;
       updateToolbar();
     }
     try {
-      await tabs.open(url);
+      await tabs.open(tabUrl);
       if (move && pages.has(page.id) && page.url === url) closePage(page);
     } catch {
       showActionError('tab.openFailed');

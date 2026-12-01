@@ -25,3 +25,14 @@ test('a pin holds one page; the rest and pages without a URL are loose', () => {
   assert.equal(pinned.get('https://a.com/'), first);
   assert.deepEqual(loose, [second, blank]);
 });
+
+test('a page stays with its pin while signing in on another origin', () => {
+  const page = {
+    id: 1,
+    url: 'https://accounts.google.com/login?state=old',
+    loginRecovery: { returnUrl: 'https://a.com/inbox' },
+  };
+  const { pinned, loose } = assignPages(pins, [page]);
+  assert.equal(pinned.get('https://a.com/'), page);
+  assert.deepEqual(loose, []);
+});

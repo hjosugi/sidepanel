@@ -112,6 +112,31 @@ async function title() {
   return panel.evaluate(`document.querySelector('#frames iframe:not([hidden])')?.title ?? ''`);
 }
 
+// 認証サービスへ接続せず、tracker が通知する複数サイトの URL 遷移を検証する。
+async function reportPage(url) {
+  await panel.evaluate(`dispatchEvent(new MessageEvent('message', {
+    source: document.querySelector('#frames iframe:not([hidden])').contentWindow,
+    data: { __sidepanel: 1, type: 'page', url: ${JSON.stringify(url)}, title: 'Sign in' },
+  }))`);
+}
+
+async function openedUrls(buttonIds) {
+  return panel.evaluate(`(async () => {
+    const create = chrome.tabs.create;
+    const urls = [];
+    chrome.tabs.create = async ({ url }) => { urls.push(url); };
+    try {
+      for (const id of ${JSON.stringify(buttonIds)}) {
+        document.getElementById(id).click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      return urls;
+    } finally {
+      chrome.tabs.create = create;
+    }
+  })()`);
+}
+
 async function settingsValue(key) {
   return panel.evaluate(
     `chrome.storage.local.get('settings').then(({ settings }) => settings?.[${JSON.stringify(key)}])`,
@@ -577,6 +602,140 @@ try {
     '#16 cached jar is available synchronously on the next load',
     cookieReports[0]?.read?.includes('written=1') && cookieReports[0]?.read?.includes('lax=1'),
     cookieReports[0]?.read,
+  );
+
+  // invalid_state: 外部の認証 URL を再利用せず、各サイトからログインをやり直す。
+  const loginSource = `${server.base}/login-source`;
+  await addBookmark(loginSource, 'Login source');
+  await openBookmark(loginSource);
+  const conversation = 'https://chatgpt.com/c/smoke-conversation';
+  await reportPage(conversation);
+  for (const authUrl of [
+    'https://chatgpt.com/auth/login?state=expired',
+    'https://auth.openai.com/log-in?state=expired',
+    'https://accounts.google.com/o/oauth2/auth?state=expired',
+    'https://auth.openai.com/u/error?error=invalid_state',
+  ]) {
+    await reportPage(authUrl);
+    const noticeShown = await panel.evaluate(
+      `!document.getElementById('notice').hidden && document.getElementById('notice-text').textContent.includes('sign in from the start')`,
+    );
+    const urls = await openedUrls(['notice-open', 'popout']);
+    const saved = await panel.evaluate("JSON.parse(localStorage.getItem('last')).url");
+    check(
+      `login recovery restarts ChatGPT from ${new URL(authUrl).hostname}${new URL(authUrl).pathname}`,
+      noticeShown &&
+        urls.length === 2 &&
+        urls.every((url) => url === 'https://chatgpt.com/auth/login') &&
+        saved === conversation,
+    );
+  }
+  await panel.evaluate('document.getElementById("pin").click()');
+  await waitFor(async () => (await settingsValue('pins')).some((pin) => pin.url === conversation));
+  check(
+    'pinning during sign-in saves the original page and retains its dock item',
+    await panel.evaluate(`document.getElementById('pin').getAttribute('aria-pressed') === 'true' &&
+      Boolean(document.querySelector('#dock .pin[data-alive][data-url="${conversation}"]'))`),
+  );
+  await panel.evaluate('document.getElementById("pin").click()');
+  await waitFor(async () => !(await settingsValue('pins')).some((pin) => pin.url === conversation));
+  await panel.evaluate('document.getElementById("notice-close").click()');
+  check(
+    'dismissing the notice still opens a fresh login from the menu',
+    (await openedUrls(['popout']))[0] === 'https://chatgpt.com/auth/login',
+  );
+
+  for (const [site, authUrl] of [
+    ['https://claude.ai/', 'https://claude.ai/login'],
+    ['https://keep.google.com/', 'https://accounts.google.com/signin?state=old'],
+    [
+      'https://outlook.office.com/mail/',
+      'https://login.microsoftonline.com/tenant/oauth2/authorize',
+    ],
+    ['https://github.com/notifications', 'https://github.com/login?return_to=%2Fnotifications'],
+    [
+      'https://app.example/workspace',
+      'https://tenant.example/authorize?client_id=app&response_type=code',
+    ],
+  ]) {
+    await reportPage(site);
+    await reportPage(authUrl);
+    const urls = await openedUrls(['notice-open', 'popout']);
+    const saved = await panel.evaluate("JSON.parse(localStorage.getItem('last')).url");
+    check(
+      `login recovery retains ${new URL(site).hostname}`,
+      urls.every((url) => url === site) && saved === site,
+    );
+  }
+  await reportPage(loginSource);
+  check(
+    'ordinary pages still open the current URL',
+    (await openedUrls(['popout']))[0] === loginSource,
+  );
+  await reportPage('https://accounts.google.com/login?state=expired');
+  await reset();
+  await panel.evaluate('document.getElementById("reload").click()');
+  await waitFor(async () => (await title()) === '/login-source');
+  check(
+    'reload returns to the originating site',
+    (await logs()).logs.some((entry) => entry.path === '/login-source') &&
+      (await panel.evaluate('document.getElementById("notice").hidden')),
+  );
+  const framesBeforeLogin = await panel.evaluate(
+    "document.querySelectorAll('#frames iframe').length",
+  );
+  await reportPage('https://accounts.google.com/login?state=expired');
+  await openBookmark(loginSource);
+  check(
+    'reopening a bookmark restores the existing page from sign-in',
+    (await title()) === '/login-source' &&
+      (await panel.evaluate("document.querySelectorAll('#frames iframe').length")) ===
+        framesBeforeLogin,
+  );
+  await reportPage('https://accounts.google.com/login?state=expired');
+  check(
+    'moving a sign-in page opens its originating site and closes the panel page',
+    (await openedUrls(['move-to-tab']))[0] === loginSource &&
+      (await panel.evaluate("document.querySelectorAll('#frames iframe').length")) ===
+        framesBeforeLogin - 1,
+  );
+
+  // 実際の 302 → 別オリジン → 400。中間ページには tracker が入らない。
+  const loginFlow = `${server.base}/login-flow`;
+  await addBookmark(loginFlow, 'Login redirects');
+  await openBookmark(loginFlow);
+  await waitFor(async () => (await title()) === 'Session expired');
+  check(
+    'HTTP redirects and provider errors keep the original sign-in context',
+    (await openedUrls(['notice-open']))[0] === loginFlow &&
+      (await panel.evaluate("JSON.parse(localStorage.getItem('last')).url")) === loginFlow &&
+      (await panel.evaluate("document.getElementById('notice-text').textContent")).includes(
+        'sign in from the start',
+      ),
+  );
+  await openBookmark(loginSource);
+  const loginFrame = await waitFor(async () =>
+    (await listTargets(brave.port)).find(
+      (target) => target.type === 'iframe' && target.url === loginSource,
+    ),
+  );
+  const loginPage = await Cdp.connect(loginFrame.webSocketDebuggerUrl);
+  await loginPage.evaluate("setTimeout(() => document.getElementById('sign-in').click(), 0)");
+  loginPage.close();
+  await waitFor(async () => (await title()) === 'Session expired');
+  check(
+    'a sign-in link with HTTP redirects retains the page that contained the link',
+    (await openedUrls(['notice-open']))[0] === loginSource &&
+      (await panel.evaluate("JSON.parse(localStorage.getItem('last')).url")) === loginSource,
+  );
+  const completedLogin = await newTab(brave.port, `${server.base}/login-complete`);
+  await waitFor(async () => (await logs()).logs.some((entry) => entry.path === '/login-complete'));
+  await closeTarget(brave.port, completedLogin.id);
+  await panel.evaluate('document.getElementById("reload").click()');
+  await waitFor(async () => (await title()) === 'Signed in');
+  check(
+    'after sign-in in a normal tab, reload returns to the app and clears the notice',
+    await panel.evaluate("document.getElementById('notice').hidden"),
   );
 
   // #9/#10 large folder: differential updates, scroll retention, content-visibility

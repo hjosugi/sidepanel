@@ -9,6 +9,7 @@ export async function startServer() {
   const logs = [];
   const reports = [];
   const challenged = new Set();
+  let loginComplete = false;
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -34,6 +35,41 @@ export async function startServer() {
     }
 
     logs.push({ url: req.url, path, headers: { ...req.headers } });
+
+    if (path === '/login-source') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(`<!doctype html><title>${loginComplete ? 'Signed in' : '/login-source'}</title>
+        <a id="sign-in" href="/login-flow">Sign in</a>`);
+      return;
+    }
+    if (path === '/login-flow') {
+      if (loginComplete) {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.end('<!doctype html><title>Signed in</title>');
+      } else {
+        res.writeHead(302, {
+          location: `http://127.0.0.2:${server.address().port}/oauth/authorize?client_id=fixture&response_type=code`,
+        });
+        res.end();
+      }
+      return;
+    }
+    if (path === '/oauth/authorize') {
+      res.writeHead(302, { location: '/provider-error' });
+      res.end();
+      return;
+    }
+    if (path === '/provider-error') {
+      res.writeHead(400, { 'content-type': 'text/html' });
+      res.end('<!doctype html><title>Session expired</title><p>invalid_state</p>');
+      return;
+    }
+    if (path === '/login-complete') {
+      loginComplete = true;
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<!doctype html><title>Sign-in complete</title>');
+      return;
+    }
 
     if (path === '/secfetch') {
       if (req.headers['sec-fetch-dest'] === 'iframe') {

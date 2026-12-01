@@ -16,6 +16,7 @@ export const PACKAGE_FILES = [
   'src/options/options.html',
   'src/options/options.js',
   'src/shared/i18n.js',
+  'src/shared/login.js',
   'src/shared/store.js',
   'src/shared/urls.js',
   'src/shared/zoom.js',

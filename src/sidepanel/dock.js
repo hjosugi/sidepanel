@@ -13,7 +13,8 @@ export function assignPages(pins, pages) {
   const pinned = new Map();
   const loose = [];
   for (const page of pages) {
-    const match = page.url ? matchPin(pins, page.url) : null;
+    const url = page.loginRecovery?.returnUrl || page.url;
+    const match = url ? matchPin(pins, url) : null;
     if (match && !pinned.has(match.url)) pinned.set(match.url, page);
     else loose.push(page);
   }
@@ -119,7 +120,15 @@ export function createDock({
       return tab;
     });
     for (const page of loose) {
-      items.push(item('tab', page.url, state.label(page), page, state.current));
+      items.push(
+        item(
+          'tab',
+          page.loginRecovery?.returnUrl || page.url,
+          state.label(page),
+          page,
+          state.current,
+        ),
+      );
     }
     element.replaceChildren(...items, newTabButton());
     if (focused) {

@@ -39,7 +39,8 @@ const MESSAGES = {
     'empty.search': 'No matches',
     'search.more': 'Show more ({count} remaining)',
     'search.count': '{count} results',
-    'notice.login': 'This site needs a sign-in. Open it in a tab, sign in, then reload.',
+    'notice.login':
+      'Open the site in a tab and sign in from the start. Then reload this panel to return to the site.',
     'notice.challenge':
       'Waiting for the Cloudflare check. If it does not finish, open the site in a tab.',
     'notice.challengeMobile':
@@ -139,7 +140,8 @@ const MESSAGES = {
     'empty.search': '見つかりません',
     'search.more': 'さらに表示（残り {count} 件）',
     'search.count': '{count} 件',
-    'notice.login': 'ログインが必要です。タブでログインしてから再読み込みしてください。',
+    'notice.login':
+      'タブでサイトを開き、最初からログインしてください。完了後、パネルを再読み込みすると元のサイトに戻ります。',
     'notice.challenge': 'Cloudflare の確認中です。終わらない場合はタブで開いてください。',
     'notice.challengeMobile':
       'Cloudflare の確認はモバイル表示では終わりません。このサイトをデスクトップ表示にしてください。',

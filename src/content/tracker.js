@@ -120,7 +120,12 @@
   addEventListener('popstate', () => report());
   addEventListener('hashchange', () => report());
   if (navigation) {
+    // リンクやフォームから始まる 302 も、パネルのどのページの遷移か照合できるようにする。
+    navigation.addEventListener('navigate', (event) => {
+      if (event.downloadRequest === null) send('navigating', { url: event.destination.url });
+    });
     navigation.addEventListener('navigatesuccess', () => report());
+    navigation.addEventListener('navigateerror', () => report());
     navigation.addEventListener('currententrychange', reportTitle);
   }
 
