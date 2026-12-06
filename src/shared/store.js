@@ -9,8 +9,10 @@ const LOCAL = typeof localStorage !== 'undefined' ? localStorage : null;
 
 export const DEFAULT_SETTINGS = {
   searchEngine: DEFAULT_SEARCH_ENGINE,
-  mobileUA: true,
+  // パネルの既定の表示。サイトごとの例外は、既定と逆の側のリストに入れる
+  layout: 'desktop',
   desktopHosts: [],
+  mobileHosts: [],
   // フレームの中かどうかで表示を変えるサイト。unframe.js を入れる
   unframedHosts: ['claude.ai'],
   maxPages: 3,
@@ -24,6 +26,7 @@ export const DEFAULT_SETTINGS = {
 export const MAX_PAGES = 5;
 export const MAX_PINS = 40;
 export const MAX_SITE_ZOOM = 200;
+export const LAYOUTS = ['desktop', 'mobile'];
 /** パネルを開いたときに表示するもの: 前回のページ / 一覧 / startUrl */
 export const STARTUPS = ['last', 'list', 'url'];
 
@@ -75,7 +78,8 @@ function cleanSiteZoom(value) {
 
 /** 保存値が壊れていても、使える形に揃えて返す。 */
 export function normalizeSettings(raw) {
-  const saved = raw && typeof raw === 'object' ? raw : {};
+  // mobileUA は 1.6 までの既定（モバイル表示）の設定。既定をデスクトップ表示に変えたので読まない
+  const { mobileUA: _legacy, ...saved } = raw && typeof raw === 'object' ? raw : {};
   const maxPages = Number.parseInt(saved.maxPages, 10);
   return {
     ...DEFAULT_SETTINGS,
@@ -83,8 +87,9 @@ export function normalizeSettings(raw) {
     searchEngine: SEARCH_ENGINES.has(saved.searchEngine)
       ? saved.searchEngine
       : DEFAULT_SEARCH_ENGINE,
-    mobileUA: saved.mobileUA !== false,
+    layout: LAYOUTS.includes(saved.layout) ? saved.layout : DEFAULT_SETTINGS.layout,
     desktopHosts: cleanHosts(saved.desktopHosts),
+    mobileHosts: cleanHosts(saved.mobileHosts),
     // 一度も保存していなければ既定のサイトを使う。空にした場合は空のまま
     unframedHosts: cleanHosts(
       Array.isArray(saved.unframedHosts) ? saved.unframedHosts : DEFAULT_SETTINGS.unframedHosts,
@@ -98,6 +103,26 @@ export function normalizeSettings(raw) {
     zoom: isZoomLevel(saved.zoom) ? saved.zoom : DEFAULT_ZOOM,
     siteZoom: cleanSiteZoom(saved.siteZoom),
   };
+}
+
+function listed(hosts, host) {
+  return hosts.some((saved) => host === saved || host.endsWith(`.${saved}`));
+}
+
+/** このサイトをモバイル表示にするか。既定の表示と、既定と逆にするサイトのリストで決まる */
+export function isMobileHost(settings, host) {
+  if (!host) return false;
+  return settings.layout === 'mobile'
+    ? !listed(settings.desktopHosts, host)
+    : listed(settings.mobileHosts, host);
+}
+
+/** サイトの表示を切り替える設定の差分。既定と同じ表示に戻すときはリストから外す */
+export function layoutPatch(settings, host, mobile) {
+  const key = settings.layout === 'mobile' ? 'desktopHosts' : 'mobileHosts';
+  const exception = mobile !== (settings.layout === 'mobile');
+  const rest = settings[key].filter((saved) => host !== saved && !host.endsWith(`.${saved}`));
+  return { [key]: exception ? [...rest, host] : rest };
 }
 
 export async function getSettings() {

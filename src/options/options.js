@@ -25,8 +25,9 @@ const startSuggestions = document.getElementById('start-suggestions');
 const startError = document.getElementById('start-error');
 const pins = document.getElementById('pins');
 const pinsEmpty = document.getElementById('pins-empty');
-const desktop = document.getElementById('desktop');
-const desktopEmpty = document.getElementById('desktop-empty');
+const layoutHostsHeading = document.getElementById('layout-hosts-heading');
+const layoutHosts = document.getElementById('layout-hosts');
+const layoutHostsEmpty = document.getElementById('layout-hosts-empty');
 const unframed = document.getElementById('unframed');
 const unframedEmpty = document.getElementById('unframed-empty');
 const unframedForm = document.getElementById('unframed-form');
@@ -134,7 +135,7 @@ function render() {
   searchEngine.value = settings.searchEngine;
   document.title = t('options.title');
   lang.value = getLang();
-  mobile.checked = settings.mobileUA;
+  mobile.checked = settings.layout === 'mobile';
   pages.value = String(settings.maxPages);
   zoom.value = String(settings.zoom);
   for (const radio of startups) radio.checked = radio.value === settings.startup;
@@ -143,7 +144,13 @@ function render() {
   startError.hidden = !(settings.startup === 'url' && !settings.startUrl);
   renderPins();
   renderSiteZoom();
-  hostList(desktop, desktopEmpty, settings.desktopHosts, 'desktopHosts');
+  // 既定と逆の表示にするサイトだけを出す（既定がモバイルならデスクトップ表示のサイト）
+  const mobileDefault = settings.layout === 'mobile';
+  const heading = mobileDefault ? 'options.desktop' : 'options.mobileHosts';
+  layoutHostsHeading.dataset.i18n = heading;
+  layoutHostsHeading.textContent = t(heading);
+  const key = mobileDefault ? 'desktopHosts' : 'mobileHosts';
+  hostList(layoutHosts, layoutHostsEmpty, settings[key], key);
   hostList(unframed, unframedEmpty, settings.unframedHosts, 'unframedHosts');
 }
 
@@ -170,7 +177,7 @@ lang.addEventListener('change', () => {
   setLang(lang.value);
   save({ lang: getLang() });
 });
-mobile.addEventListener('change', () => save({ mobileUA: mobile.checked }));
+mobile.addEventListener('change', () => save({ layout: mobile.checked ? 'mobile' : 'desktop' }));
 searchEngine.addEventListener('change', () => save({ searchEngine: searchEngine.value }));
 pages.addEventListener('change', () => save({ maxPages: Number(pages.value) }));
 zoom.addEventListener('change', () => save({ zoom: Number(zoom.value) }));

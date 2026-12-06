@@ -191,13 +191,14 @@ body.list #menu .close {
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
+/* 切り替え先の表示のアイコンを出す */
 #ua .desktop {
   display: none;
 }
-#ua[data-mode="desktop"] .phone {
+#ua[data-target="desktop"] .phone {
   display: none;
 }
-#ua[data-mode="desktop"] .desktop {
+#ua[data-target="desktop"] .desktop {
   display: block;
 }
 

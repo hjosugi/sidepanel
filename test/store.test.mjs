@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   DEFAULT_SETTINGS,
+  isMobileHost,
+  layoutPatch,
   MAX_PAGES,
   MAX_PINS,
   normalizeSettings,
@@ -48,9 +50,39 @@ test('desktop hosts are cleaned', () => {
 });
 
 test('other values are kept', () => {
-  const settings = normalizeSettings({ lang: 'ja', mobileUA: false });
+  const settings = normalizeSettings({ lang: 'ja', layout: 'mobile' });
   assert.equal(settings.lang, 'ja');
-  assert.equal(settings.mobileUA, false);
+  assert.equal(settings.layout, 'mobile');
+});
+
+test('desktop layout is the default, also for settings saved by 1.6 with mobileUA', () => {
+  assert.equal(normalizeSettings().layout, 'desktop');
+  const old = normalizeSettings({ mobileUA: true, desktopHosts: ['chatgpt.com'] });
+  assert.equal(old.layout, 'desktop');
+  assert.equal('mobileUA' in old, false);
+  assert.deepEqual(old.desktopHosts, ['chatgpt.com']);
+  assert.equal(normalizeSettings({ layout: 'tablet' }).layout, 'desktop');
+});
+
+test('a site uses the layout opposite to the default only when listed', () => {
+  const desktop = normalizeSettings({ mobileHosts: ['x.com'], desktopHosts: ['a.com'] });
+  assert.equal(isMobileHost(desktop, 'x.com'), true);
+  assert.equal(isMobileHost(desktop, 'mobile.x.com'), true);
+  assert.equal(isMobileHost(desktop, 'a.com'), false);
+  assert.equal(isMobileHost(desktop, ''), false);
+  const mobile = { ...desktop, layout: 'mobile' };
+  assert.equal(isMobileHost(mobile, 'a.com'), false);
+  assert.equal(isMobileHost(mobile, 'x.com'), true);
+  assert.equal(isMobileHost(mobile, 'b.com'), true);
+});
+
+test('switching a site edits the list for the current default', () => {
+  const desktop = normalizeSettings({ mobileHosts: ['x.com'] });
+  assert.deepEqual(layoutPatch(desktop, 'a.com', true), { mobileHosts: ['x.com', 'a.com'] });
+  assert.deepEqual(layoutPatch(desktop, 'm.x.com', false), { mobileHosts: [] });
+  const mobile = normalizeSettings({ layout: 'mobile', desktopHosts: ['a.com'] });
+  assert.deepEqual(layoutPatch(mobile, 'b.com', false), { desktopHosts: ['a.com', 'b.com'] });
+  assert.deepEqual(layoutPatch(mobile, 'a.com', true), { desktopHosts: [] });
 });
 
 test('pins keep only unique http(s) URLs', () => {

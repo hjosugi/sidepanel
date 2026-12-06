@@ -1,6 +1,9 @@
+import { setCacheBypass } from '../background/rules.js';
 import { getLang, LANGS, setLang, t } from '../shared/i18n.js';
 import { getLoginRecovery } from '../shared/login.js';
 import {
+  isMobileHost,
+  layoutPatch,
   MAX_PINS,
   normalizeSettings,
   reorderPins,
@@ -14,10 +17,34 @@ import { createCookieBridge } from './cookies.js';
 import { createDock } from './dock.js';
 import { watchPanelFrames } from './net.js';
 
-const ALLOW =
-  'autoplay; clipboard-read; clipboard-write; encrypted-media; fullscreen; picture-in-picture; ' +
-  'microphone; camera; geolocation; display-capture; web-share; screen-wake-lock; storage-access; ' +
-  'publickey-credentials-get; publickey-credentials-create';
+// 強制再読み込みの間、パネルのリクエストに no-cache を付けておく時間。
+// 読み込み後に遅れて取得するスクリプト（claude.ai の分割されたスクリプトなど）も対象にする
+const CACHE_BYPASS_AFTER_LOAD = 8000;
+const CACHE_BYPASS_MAX = 30000;
+// 古い文書を外してから作り直すまでの間。0 だとメモリ上のスクリプトが使われた（100ms で取り直した）
+const HARD_RELOAD_GAP = 500;
+
+// 許可先を書かないと最初の src のオリジンだけに渡り、フレーム内で別のサイトへ移ると
+// （chatgpt.com → auth.openai.com など）コピーなどが使えなくなる。* で移動先にも渡す
+const ALLOW = [
+  'autoplay',
+  'clipboard-read',
+  'clipboard-write',
+  'encrypted-media',
+  'fullscreen',
+  'picture-in-picture',
+  'microphone',
+  'camera',
+  'geolocation',
+  'display-capture',
+  'web-share',
+  'screen-wake-lock',
+  'storage-access',
+  'publickey-credentials-get',
+  'publickey-credentials-create',
+]
+  .map((feature) => `${feature} *`)
+  .join('; ');
 
 export function createViewer({
   settings: initialSettings,
@@ -38,6 +65,7 @@ export function createViewer({
   const back = document.getElementById('back');
   const fwd = document.getElementById('fwd');
   const reload = document.getElementById('reload');
+  const hardReload = document.getElementById('hard-reload');
   const popout = document.getElementById('popout');
   const moveToTab = document.getElementById('move-to-tab');
   const closeTab = document.getElementById('menu-close-page');
@@ -58,6 +86,7 @@ export function createViewer({
   let nextId = 1;
   let clock = 0;
   let busyTimer;
+  let bypassTimer;
 
   setLang(settings.lang ?? getLang());
 
@@ -126,13 +155,8 @@ export function createViewer({
     if (page && page === active()) updateAddress();
   }
 
-  function isDesktopHost(host) {
-    return settings.desktopHosts.some((saved) => host === saved || host.endsWith(`.${saved}`));
-  }
-
   function isMobileLayout(page) {
-    const host = hostOf(page.url);
-    return settings.mobileUA && Boolean(host) && !isDesktopHost(host);
+    return isMobileHost(settings, hostOf(page.url));
   }
 
   function updateToolbar() {
@@ -141,18 +165,17 @@ export function createViewer({
     back.disabled = !page?.canGoBack;
     fwd.disabled = !page?.canGoForward;
     reload.disabled = !page;
+    hardReload.disabled = !page;
     popout.disabled = !page;
     moveToTab.disabled = !page || page.moving;
     closeTab.disabled = !page;
-    ua.hidden = !page || !settings.mobileUA;
-    ua.disabled = ua.hidden;
-    if (page) {
-      const desktop = isDesktopHost(hostOf(page.url));
-      ua.dataset.mode = desktop ? 'desktop' : 'mobile';
-      const label = t(desktop ? 'desktop.label' : 'mobile.label');
-      ua.title = label;
-      ua.setAttribute('aria-label', label);
-    }
+    // ボタンは押したときの表示（切り替え先）を示す
+    ua.disabled = !page || !hostOf(page.url);
+    const target = page && isMobileLayout(page) ? 'desktop' : 'mobile';
+    ua.dataset.target = target;
+    const uaLabel = t(`${target}.label`);
+    ua.title = uaLabel;
+    ua.setAttribute('aria-label', uaLabel);
     const pinned = Boolean(
       page && matchPin(settings.pins, page.loginRecovery?.returnUrl || page.url),
     );
@@ -286,16 +309,27 @@ export function createViewer({
     }
   }
 
-  function createPage() {
-    trimPages(settings.maxPages - 1);
+  function createFrame(page) {
     const iframe = document.createElement('iframe');
     iframe.allow = ALLOW;
     iframe.title = t('app.name');
     iframe.hidden = true;
-    frames.append(iframe);
+    iframe.addEventListener('load', () => {
+      iframe.classList.add('loaded');
+      if (page === active()) setBusy(false);
+      if (page.bypassingCache) {
+        page.bypassingCache = false;
+        scheduleCacheBypassEnd(CACHE_BYPASS_AFTER_LOAD);
+      }
+    });
+    return iframe;
+  }
+
+  function createPage() {
+    trimPages(settings.maxPages - 1);
     const page = {
       id: nextId++,
-      iframe,
+      iframe: null,
       url: '',
       name: '',
       title: '',
@@ -307,12 +341,11 @@ export function createViewer({
       failedUrl: '',
       pendingUrl: '',
       loginRecovery: null,
+      bypassingCache: false,
     };
+    page.iframe = createFrame(page);
+    frames.append(page.iframe);
     pages.set(page.id, page);
-    iframe.addEventListener('load', () => {
-      iframe.classList.add('loaded');
-      if (page === active()) setBusy(false);
-    });
     return page;
   }
 
@@ -429,6 +462,45 @@ export function createViewer({
     const page = active();
     if (!page) return;
     postToPage(page, { type: 'command', command: name });
+  }
+
+  function scheduleCacheBypassEnd(delay) {
+    clearTimeout(bypassTimer);
+    bypassTimer = setTimeout(() => {
+      for (const page of pages.values()) page.bypassingCache = false;
+      setCacheBypass(false).catch(() => {});
+    }, delay);
+  }
+
+  /**
+   * Shift+再読み込みと同じく、キャッシュを使わずに読み直す。サイトの更新後に古いスクリプトが
+   * 残って読み込めないとき用。同じ文書の再読み込みはメモリキャッシュから返るので、iframe を作り直す
+   */
+  async function hardReloadActive() {
+    closeMenu();
+    const page = active();
+    if (!page) return;
+    try {
+      await setCacheBypass(true);
+    } catch {
+      reloadActive();
+      return;
+    }
+    page.bypassingCache = true;
+    scheduleCacheBypassEnd(CACHE_BYPASS_MAX);
+    const url = page.loginRecovery?.returnUrl || page.url;
+    // 古い文書が残っている間は、新しい文書も同じスクリプトをメモリから使ってしまう。
+    // 先に空にして外し、少し待ってから作り直す
+    const old = page.iframe;
+    old.src = 'about:blank';
+    setBusy(true);
+    await new Promise((resolve) => setTimeout(resolve, HARD_RELOAD_GAP));
+    if (pages.get(page.id) !== page || page.iframe !== old) return;
+    // src を入れてから DOM に置く（先に置くと about:blank の load で no-cache を早く外してしまう）
+    page.iframe = createFrame(page);
+    navigate(page, url, page.name);
+    old.replaceWith(page.iframe);
+    announce(t('reload.hard'));
   }
 
   function reloadActive() {
@@ -593,7 +665,12 @@ export function createViewer({
   zoomReset.addEventListener('click', () => setSiteZoom(settings.zoom));
   back.addEventListener('click', () => command('back'));
   fwd.addEventListener('click', () => command('forward'));
-  reload.addEventListener('click', reloadActive);
+  // ブラウザと同じく Shift+クリックで強制再読み込み
+  reload.addEventListener('click', (event) => {
+    if (event.shiftKey) hardReloadActive();
+    else reloadActive();
+  });
+  hardReload.addEventListener('click', hardReloadActive);
   function showActionError(key) {
     actionError.dataset.i18n = key;
     actionError.textContent = t(key);
@@ -645,13 +722,10 @@ export function createViewer({
     if (page) clearNotice(page);
   });
 
-  async function setDesktop(page, desktop) {
+  async function setLayout(page, mobile) {
     const host = hostOf(page.url);
-    if (!host || isDesktopHost(host) === desktop) return;
-    const desktopHosts = desktop
-      ? [...settings.desktopHosts, host]
-      : settings.desktopHosts.filter((saved) => host !== saved && !host.endsWith(`.${saved}`));
-    settings = await setSettings({ desktopHosts });
+    if (!host || isMobileHost(settings, host) === mobile) return;
+    settings = await setSettings((current) => layoutPatch(current, host, mobile));
     await chrome.runtime.sendMessage({ type: 'settings-changed' }).catch(() => {});
     updateToolbar();
     updateNotice();
@@ -660,12 +734,12 @@ export function createViewer({
 
   noticeDesktop.addEventListener('click', () => {
     const page = active();
-    if (page) setDesktop(page, true);
+    if (page) setLayout(page, false);
   });
 
   ua.addEventListener('click', () => {
     const page = active();
-    if (page) setDesktop(page, !isDesktopHost(hostOf(page.url)));
+    if (page) setLayout(page, !isMobileLayout(page));
   });
 
   // オプションページや別ウィンドウのパネルで変わった設定を反映する
@@ -702,6 +776,14 @@ export function createViewer({
     if ((mod && !event.altKey && key === 'l') || (event.altKey && !mod && key === 'd')) {
       event.preventDefault();
       address.focus();
+      return;
+    }
+    // F5 / Ctrl+R はパネル自体ではなく表示中のページを読み直す。Shift を付けると強制再読み込み
+    if ((event.key === 'F5' && !mod && !event.altKey) || (mod && !event.altKey && key === 'r')) {
+      if (!active()) return;
+      event.preventDefault();
+      if (event.shiftKey) hardReloadActive();
+      else reloadActive();
       return;
     }
     // ブラウザと同じ Ctrl + / Ctrl - / Ctrl 0 で、表示中のサイトの倍率を変える。

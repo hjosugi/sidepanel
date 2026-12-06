@@ -20,8 +20,8 @@ A zero-build Chrome MV3 extension that puts your bookmarks in the side panel and
 - Tab strip under the toolbar, like a browser: each open page is a tab with its favicon, title and ✕ (middle click closes too), and + opens the list to pick another page
 - Right-click a panel tab to pin, unpin or close it. With the tab focused, <kbd>Shift</kbd>+<kbd>F10</kbd> opens the same menu. Closing a pinned page keeps its shortcut on the left. Click the pin to reopen it, or drag it to reorder
 - Choose what the panel shows when it opens: the last page, bookmarks and tabs, or a specific page (like a home page)
-- Mobile layout by default: a mobile UA, Client Hints, and `navigator.userAgent` are used to fit the narrow panel
-  - Toggle 🖥/📱 per site; the choice is remembered
+- Desktop layout by default. Switch a site to mobile layout with 📱 in the toolbar (🖥 switches it back); the panel then sends a mobile UA, Client Hints and `navigator.userAgent` for that site, and remembers the choice. To use mobile layout for every site, turn it on in Settings
+- Hard reload: <kbd>Shift</kbd>+click reload, ⋯ → Hard reload, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> / <kbd>Shift</kbd>+<kbd>F5</kbd> while the panel has focus. It recreates the page's frame and fetches its files again without the cache, for a site that fails to load after an update. <kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>F5</kbd> reload the page instead of the panel
 - Keep several pages alive (3 by default, 1–5 in Settings). Switching tabs keeps each page as it was, so Gmail ⇄ Claude ⇄ Keep switches without reloading
 - Claude's chat list works in the panel: Claude hides it inside frames, so for the sites in Settings (Claude by default) the panel hides that the page is in a frame
 - Page titles and SPA (`pushState`) URLs are tracked from a content script
@@ -31,7 +31,7 @@ A zero-build Chrome MV3 extension that puts your bookmarks in the side panel and
   (see [#16](https://github.com/hjosugi/sidepanel/issues/16))
 - Nested iframes that would otherwise be blocked are removed instead of being exposed
 - Keyboard navigation (↑↓←→, Home/End), ARIA labels, live status messages
-- Settings page (the sliders button next to the search box, or the extension's Options): language, mobile layout, pages kept open, default zoom, startup page, pinned sites, sites with their own zoom, sites shown in desktop layout, sites shown as in a normal tab
+- Settings page (the sliders button next to the search box, or the extension's Options): language, mobile layout by default, pages kept open, default zoom, startup page, pinned sites, sites with their own zoom, sites shown in the other layout, sites shown as in a normal tab
 
 ## Install
 
@@ -78,7 +78,8 @@ Bookmark and tab filtering runs locally. Submitting a web search sends the searc
 - HttpOnly cookies are intentionally never exposed to `document.cookie`. On the very first load the cookie jar may arrive a few milliseconds late; the last jar is cached in `sessionStorage` for the next load.
 - Incognito windows and bookmarklets (`javascript:`) are not supported. `chrome://` pages open in a tab.
 - The last visited URL is restored, including SPA navigations; it is not necessarily the bookmark's original URL.
-- Mobile UA is a heuristic. Use the 📱/🖥 button for sites that expect a desktop layout.
+- Mobile UA is a heuristic. Use the 📱/🖥 button to choose the layout per site.
+- Hard reload sends `Cache-Control: no-cache` with every panel request until the page has loaded plus a few seconds (at most 30 seconds), so other panel pages that load during that time also skip the cache.
 - The open tab list reads the tabs of the current window only, and lists only `http(s)` tabs.
 - The frame-check shim answers only `self` / `top` comparisons written in the site's script files, which is how Claude checks. A site that checks in another way, or in an inline script, still sees the frame. On the first load of a new script version it reads that script again from the HTTP cache, and remembers the result in the site's `localStorage` (`spb:unframe`).
 - One frame is kept per site, so a pin stands for its whole site: browsing to another page of a pinned site still shows that pin as active.

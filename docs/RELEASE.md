@@ -158,7 +158,7 @@ One-time work, kept here for audits, re-creation and as the source for listing e
   • Open the current browser tab in the panel, or move the panel page to a new browser tab
   • Right-click a panel tab to pin, unpin or close it
   • Enter a URL or search Google in the panel address bar. Select Bing in Settings if you prefer
-  • Mobile layout by default so sites fit the narrow panel; switch any site to desktop layout with one click
+  • Switch any site to mobile layout with one click so it fits the narrow panel, or use mobile layout everywhere
   • Keep several pages open (3 by default, 1–5 in Settings) and switch between them without reloading
   • Sign-ins and site cookies work like a normal tab
   • Clear message with "Open in tab" when a site cannot be shown in a frame (sign-in pages, Cloudflare checks, HTTP errors)
@@ -185,7 +185,7 @@ One-time work, kept here for audits, re-creation and as the source for listing e
   - `favicon: Shows each bookmark's site icon from the browser's favicon cache.`
   - `declarativeNetRequestWithHostAccess: While the side panel is open, session rules remove X-Frame-Options / CSP frame-ancestors and adjust Sec-Fetch and User-Agent headers only for requests that belong to no tab (frames inside the side panel), so bookmarked sites can be displayed there. Normal tabs are never affected.`
   - `scripting: Registers content scripts while the panel is open. They run only in frames directly inside the side panel and report the page URL/title, follow single-page-app navigation, align navigator.userAgent with the mobile layout and make document.cookie behave like a normal tab.`
-  - `storage: Saves the user's settings (language, mobile layout, number of pages kept open, sites shown in desktop layout).`
+  - `storage: Saves the user's settings (language, mobile layout, number of pages kept open, sites shown in desktop or mobile layout).`
   - `webRequest: Read-only observation of side-panel frames: detects HTTP errors to show an "Open in tab" message, and checks embedding headers of nested frames so frames a site does not allow to be embedded are removed.`
   - `cookies: Gives the page open in the side panel the same non-HttpOnly cookies it would see in a normal tab via document.cookie. HttpOnly cookies are never exposed, and a page can only write cookies for its own site.`
   - `Host permission <all_urls>: The user can bookmark and open any site in the side panel, so the header rules, content scripts and cookie access must work for any site.`

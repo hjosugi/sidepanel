@@ -31,7 +31,8 @@ function contentScripts(settings) {
     contentScript('spa', 'src/content/spa.js', 'MAIN'),
     contentScript('cookie', 'src/content/cookie-shim.js', 'MAIN'),
   ];
-  if (settings.mobileUA) {
+  // ヘッダー（rules.js）と同じサイトだけ navigator.userAgent もモバイルにする
+  if (settings.layout === 'mobile') {
     const excludeMatches = hostMatches(settings.desktopHosts);
     scripts.push(
       contentScript(
@@ -40,6 +41,12 @@ function contentScripts(settings) {
         'MAIN',
         excludeMatches.length ? { excludeMatches } : {},
       ),
+    );
+  } else if (settings.mobileHosts.length) {
+    scripts.push(
+      contentScript('ua', 'src/content/ua.js', 'MAIN', {
+        matches: hostMatches(settings.mobileHosts),
+      }),
     );
   }
   return scripts;

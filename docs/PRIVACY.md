@@ -22,7 +22,7 @@ The extension processes the following data locally in the browser:
   frames that a site does not allow to be embedded
 - Extension settings: language, web search engine, mobile layout, number of pages kept open, zoom
   (the default and per site), the page shown when the panel opens, pinned sites
-  (URL and name), sites shown in desktop layout, and sites shown as in a normal
+  (URL and name), sites shown in desktop or mobile layout, and sites shown as in a normal
   tab
 
 ## Local Processing
@@ -47,8 +47,9 @@ cookies for its own site.
 
 While a side panel is open, the extension changes requests only for frames inside
 the side panel: it removes `X-Frame-Options` and CSP headers that block
-embedding, rewrites `Sec-Fetch-Dest` / `Sec-Fetch-Site`, and (unless disabled in
-Settings) sends a mobile user agent. Normal tabs are never affected, and these
+embedding, rewrites `Sec-Fetch-Dest` / `Sec-Fetch-Site`, and sends a mobile user
+agent to sites shown in mobile layout. During a hard reload it also asks for fresh
+copies with `Cache-Control: no-cache`. Normal tabs are never affected, and these
 rules are removed when the last side panel closes.
 
 ## Storage

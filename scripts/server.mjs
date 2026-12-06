@@ -204,6 +204,36 @@ document.title = [framed ? 'framed' : 'top', reversed ? 'framed' : 'top', intact
       return;
     }
 
+    // 強制再読み込みの確認用。スクリプトは 1 時間キャッシュされ、通常の再読み込みでは取得し直さない
+    if (path === '/cached') {
+      res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-cache' });
+      res.end('<!doctype html><title>pending</title><script src="/cached.js"></script>');
+      return;
+    }
+    if (path === '/cached.js') {
+      res.writeHead(200, {
+        'content-type': 'text/javascript',
+        'cache-control': 'public, max-age=3600',
+      });
+      res.end("document.title = 'Cached';");
+      return;
+    }
+
+    // フレーム内で別のオリジンへ移ったあとも、パネルが許可した機能（コピーなど）を使えるか
+    if (path === '/policy-hop') {
+      res.writeHead(302, { location: `http://127.0.0.2:${server.address().port}/policy-report` });
+      res.end();
+      return;
+    }
+    if (path === '/policy-report') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(`<!doctype html><title>Policy</title><script>
+        fetch('http://127.0.0.1:${server.address().port}/__report?clipboard=' +
+          document.featurePolicy.allowsFeature('clipboard-write'));
+      </script>`);
+      return;
+    }
+
     if (path === '/slow') {
       setTimeout(() => {
         res.writeHead(200, { 'content-type': 'text/html' });

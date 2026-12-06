@@ -273,13 +273,38 @@ try {
   const reloaded = (await logs()).logs.some((entry) => entry.path === '/spa/next');
   check('#3/#15 reload uses the current SPA URL', reloaded);
 
-  // #2 mobile UA / Client Hints
+  // 既定はデスクトップ表示。ツールバーのボタンでこのサイトだけモバイル表示にする
   await reset();
   await addBookmark(`${server.base}/ua-report`, 'UA');
   await openBookmark(`${server.base}/ua-report`);
   await waitFor(async () => (await logs()).reports.length > 0, { timeout: 5000 }).catch(() => {});
+  const desktopUaLog = (await logs()).logs.filter((entry) => entry.path === '/ua-report').at(-1);
+  check(
+    'desktop layout is the default',
+    Boolean(desktopUaLog) &&
+      !desktopUaLog.headers['user-agent']?.includes('Android') &&
+      !(await logs()).reports.at(-1)?.ua?.includes('Android'),
+    desktopUaLog?.headers['user-agent'],
+  );
+  check(
+    'layout button names the switch to mobile layout',
+    await panel.evaluate(
+      `(() => { const ua = document.getElementById('ua'); return !ua.disabled && ua.dataset.target === 'mobile' && ua.getAttribute('aria-label') === 'Switch this site to mobile layout'; })()`,
+    ),
+  );
+
+  // #2 mobile UA / Client Hints
+  await reset();
+  await panel.evaluate('document.getElementById("ua").click()');
+  await waitFor(async () => (await logs()).reports.length > 0, { timeout: 5000 }).catch(() => {});
   const uaLog = (await logs()).logs.filter((entry) => entry.path === '/ua-report').at(-1);
   const report = (await logs()).reports.at(-1);
+  check(
+    'layout button switches only this site to mobile layout',
+    JSON.stringify(await settingsValue('mobileHosts')) === '["127.0.0.1"]' &&
+      (await panel.evaluate('document.getElementById("ua").dataset.target')) === 'desktop',
+    JSON.stringify(await settingsValue('mobileHosts')),
+  );
   check(
     '#2 request headers use a mobile UA',
     uaLog?.headers['user-agent']?.includes('Android') &&
@@ -327,15 +352,13 @@ try {
     timeout: 5000,
   }).catch(() => {});
   const desktopLog = (await logs()).logs.filter((entry) => entry.path === '/challenge').at(-1);
-  const desktopHosts = await panel.evaluate(
-    "chrome.storage.local.get('settings').then(({ settings }) => settings?.desktopHosts ?? [])",
-  );
+  const mobileHosts = (await settingsValue('mobileHosts')) ?? [];
   check(
     '#17 desktop layout button reloads the page with a desktop UA',
-    desktopHosts.includes('127.0.0.1') &&
+    !mobileHosts.includes('127.0.0.1') &&
       Boolean(desktopLog) &&
       !desktopLog.headers['user-agent']?.includes('Android'),
-    `${JSON.stringify(desktopHosts)} ${desktopLog?.headers['user-agent']}`,
+    `${JSON.stringify(mobileHosts)} ${desktopLog?.headers['user-agent']}`,
   );
   await sleep(500);
   check(
@@ -1113,6 +1136,52 @@ try {
     `want a report with dpr 1.25, reports seen: ${JSON.stringify(zoomReports)}`,
   );
   await patchSettings({ zoom: 1, siteZoom: {} });
+
+  // 強制再読み込み: キャッシュ済みのスクリプトもサーバーから取り直し、終わったらルールを外す
+  await reset();
+  await addBookmark(`${server.base}/cached`, 'Cached');
+  await openBookmark(`${server.base}/cached`);
+  await waitFor(async () => (await title()) === 'Cached', { timeout: 5000 }).catch(() => {});
+  const cachedFetches = async () =>
+    (await logs()).logs.filter((entry) => entry.path === '/cached.js');
+  await panel.evaluate('document.getElementById("reload").click()');
+  await sleep(800);
+  const afterReload = (await cachedFetches()).length;
+  await panel.evaluate(
+    `document.getElementById("reload").dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true }))`,
+  );
+  await waitFor(async () => (await cachedFetches()).length > afterReload, {
+    timeout: 5000,
+  }).catch(() => {});
+  const hardFetch = (await cachedFetches()).at(-1);
+  check(
+    'Shift+reload fetches cached scripts again',
+    afterReload === 1 &&
+      (await cachedFetches()).length === 2 &&
+      hardFetch?.headers['cache-control'] === 'no-cache',
+    `fetches=${(await cachedFetches()).length} after normal reload=${afterReload}`,
+  );
+  const bypassRule = () =>
+    panel.evaluate(
+      'chrome.declarativeNetRequest.getSessionRules().then((rules) => rules.some((rule) => rule.id === 20))',
+    );
+  check('hard reload keeps the no-cache rule while loading', await bypassRule());
+  await waitFor(async () => !(await bypassRule()), { timeout: 15000 }).catch(() => {});
+  check('hard reload removes the no-cache rule afterwards', !(await bypassRule()));
+
+  // 許可を * で渡すので、別のオリジンへ移ったフレームでもコピーできる
+  await reset();
+  await addBookmark(`${server.base}/policy-hop`, 'Policy');
+  await openBookmark(`${server.base}/policy-hop`);
+  await waitFor(async () => (await logs()).reports.some((entry) => entry.clipboard), {
+    timeout: 5000,
+  }).catch(() => {});
+  const policy = (await logs()).reports.find((entry) => entry.clipboard);
+  check(
+    'clipboard stays allowed after the frame moves to another site',
+    policy?.clipboard === 'true',
+    JSON.stringify(policy),
+  );
 
   // language switch
   await panel.evaluate('document.getElementById("lang").click()');
