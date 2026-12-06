@@ -204,18 +204,21 @@ document.title = [framed ? 'framed' : 'top', reversed ? 'framed' : 'top', intact
       return;
     }
 
-    // 強制再読み込みの確認用。スクリプトは 1 時間キャッシュされ、通常の再読み込みでは取得し直さない
+    // 強制再読み込みの確認用。/cached.json は 1 時間キャッシュされ、通常の再読み込みでは取得し直さない。
+    // fetch() はレンダラーのメモリキャッシュを通らないので、HTTP キャッシュを迂回したかを確かめられる
     if (path === '/cached') {
       res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-cache' });
-      res.end('<!doctype html><title>pending</title><script src="/cached.js"></script>');
+      res.end(`<!doctype html><title>pending</title><script>
+        fetch('/cached.json').then((r) => r.json()).then((data) => { document.title = data.title; });
+      </script>`);
       return;
     }
-    if (path === '/cached.js') {
+    if (path === '/cached.json') {
       res.writeHead(200, {
-        'content-type': 'text/javascript',
+        'content-type': 'application/json',
         'cache-control': 'public, max-age=3600',
       });
-      res.end("document.title = 'Cached';");
+      res.end('{"title":"Cached"}');
       return;
     }
 

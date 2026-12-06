@@ -79,7 +79,7 @@ Bookmark and tab filtering runs locally. Submitting a web search sends the searc
 - Incognito windows and bookmarklets (`javascript:`) are not supported. `chrome://` pages open in a tab.
 - The last visited URL is restored, including SPA navigations; it is not necessarily the bookmark's original URL.
 - Mobile UA is a heuristic. Use the 📱/🖥 button to choose the layout per site.
-- Hard reload sends `Cache-Control: no-cache` with every panel request until the page has loaded plus a few seconds (at most 30 seconds), so other panel pages that load during that time also skip the cache.
+- Hard reload sends `Cache-Control: no-cache` with every panel request until the page has loaded plus a few seconds (at most 30 seconds), so other panel pages that load during that time also skip the cache. It bypasses the browser's HTTP cache; scripts that the site's renderer still holds in memory can be reused.
 - The open tab list reads the tabs of the current window only, and lists only `http(s)` tabs.
 - The frame-check shim answers only `self` / `top` comparisons written in the site's script files, which is how Claude checks. A site that checks in another way, or in an inline script, still sees the frame. On the first load of a new script version it reads that script again from the HTTP cache, and remembers the result in the site's `localStorage` (`spb:unframe`).
 - One frame is kept per site, so a pin stands for its whole site: browsing to another page of a pinned site still shows that pin as active.

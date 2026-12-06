@@ -1137,13 +1137,13 @@ try {
   );
   await patchSettings({ zoom: 1, siteZoom: {} });
 
-  // 強制再読み込み: キャッシュ済みのスクリプトもサーバーから取り直し、終わったらルールを外す
+  // 強制再読み込み: HTTP キャッシュにあるファイルもサーバーから取り直し、終わったらルールを外す
   await reset();
   await addBookmark(`${server.base}/cached`, 'Cached');
   await openBookmark(`${server.base}/cached`);
   await waitFor(async () => (await title()) === 'Cached', { timeout: 5000 }).catch(() => {});
   const cachedFetches = async () =>
-    (await logs()).logs.filter((entry) => entry.path === '/cached.js');
+    (await logs()).logs.filter((entry) => entry.path === '/cached.json');
   await panel.evaluate('document.getElementById("reload").click()');
   await sleep(800);
   const afterReload = (await cachedFetches()).length;
@@ -1154,11 +1154,13 @@ try {
     timeout: 5000,
   }).catch(() => {});
   const hardFetch = (await cachedFetches()).at(-1);
+  const hardDocument = (await logs()).logs.filter((entry) => entry.path === '/cached').at(-1);
   check(
-    'Shift+reload fetches cached scripts again',
+    'Shift+reload fetches cached files again',
     afterReload === 1 &&
       (await cachedFetches()).length === 2 &&
-      hardFetch?.headers['cache-control'] === 'no-cache',
+      hardFetch?.headers['cache-control'] === 'no-cache' &&
+      hardDocument?.headers['cache-control'] === 'no-cache',
     `fetches=${(await cachedFetches()).length} after normal reload=${afterReload}`,
   );
   const bypassRule = () =>
