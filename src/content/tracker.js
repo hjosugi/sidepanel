@@ -119,10 +119,37 @@
   addEventListener('__sidepanel-location', () => report());
   addEventListener('popstate', () => report());
   addEventListener('hashchange', () => report());
+  // パネルのページは iframe なので、ページ自身が別のサイトへ移ると SameSite=Lax / Strict の
+  // Cookie が送られず、応答の Set-Cookie も保存されない。ログインの途中で state を失い、
+  // invalid_state になる。パネルが始めた遷移は通常のタブと同じ扱いになるので、
+  // 別のオリジンへ移る GET はパネルに任せる。同じオリジン内の遷移は Referer を保つため、そのまま進める。
+  let handedOff = { url: '', at: 0 };
+  function handOff(event) {
+    if (!event.cancelable || event.formData || event.downloadRequest !== null) return false;
+    if (event.navigationType !== 'push' && event.navigationType !== 'replace') return false;
+    if (event.destination.sameDocument) return false;
+    let target;
+    try {
+      target = new URL(event.destination.url);
+    } catch {
+      return false;
+    }
+    if (!/^https?:$/.test(target.protocol) || target.origin === location.origin) return false;
+    // パネルが始めた遷移でこのイベントが届いても、もう一度は渡さない
+    if (target.href === handedOff.url && Date.now() - handedOff.at < 3000) return false;
+    handedOff = { url: target.href, at: Date.now() };
+    event.preventDefault();
+    send('open', { url: target.href, replace: event.navigationType === 'replace' });
+    return true;
+  }
+
   if (navigation) {
     // リンクやフォームから始まる 302 も、パネルのどのページの遷移か照合できるようにする。
     navigation.addEventListener('navigate', (event) => {
-      if (event.downloadRequest === null) send('navigating', { url: event.destination.url });
+      if (handOff(event)) return;
+      if (event.downloadRequest === null) {
+        send('navigating', { url: event.destination.url, kind: event.navigationType });
+      }
     });
     navigation.addEventListener('navigatesuccess', () => report());
     navigation.addEventListener('navigateerror', () => report());

@@ -71,6 +71,74 @@ export async function startServer() {
       return;
     }
 
+    // ChatGPT と同じ形のログイン。app(127.0.0.1) → 認証(127.0.0.2) → IdP(127.0.0.3) → 認証 → app。
+    // state は各サイトの SameSite=Lax Cookie に置く。iframe の中のページが始めた別サイトへの遷移では
+    // Cookie が送られず保存もされないので、パネルが遷移し直さないと invalid_state になる。
+    const port = server.address().port;
+    const app = `http://127.0.0.1:${port}`;
+    const auth = `http://127.0.0.2:${port}`;
+    const idp = `http://127.0.0.3:${port}`;
+    const cookieOf = (name) =>
+      (req.headers.cookie ?? '').split(/;\s*/).find((pair) => pair.startsWith(`${name}=`));
+    const page = (title, script = '') =>
+      `<!doctype html><title>${title}</title><h1>${title}</h1>${script && `<script>${script}</script>`}`;
+    if (path === '/state') {
+      // 別サイトへの JS の遷移（chatgpt.com → auth.openai.com）
+      res.writeHead(200, {
+        'content-type': 'text/html',
+        'set-cookie': 'app_state=s1; Path=/; SameSite=Lax',
+      });
+      res.end(
+        page('SSO app', `setTimeout(() => { location.href = '${auth}/state/authorize'; }, 50);`),
+      );
+      return;
+    }
+    if (path === '/state/authorize') {
+      res.writeHead(302, {
+        location: '/state/log-in',
+        'set-cookie': 'login_session=s1; Path=/; SameSite=Lax',
+      });
+      res.end();
+      return;
+    }
+    if (path === '/state/log-in') {
+      // 同じオリジンへの遷移が別サイトへ 302 する（auth.openai.com → Google）
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(page('SSO log in', "setTimeout(() => { location.href = '/state/idp'; }, 50);"));
+      return;
+    }
+    if (path === '/state/idp') {
+      res.writeHead(302, { location: `${idp}/state/choose` });
+      res.end();
+      return;
+    }
+    if (path === '/state/choose') {
+      // アカウントを選ぶと、同じオリジンの URL から認証サイトへ 302 で戻る（Google → auth.openai.com）
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(page('SSO choose', "setTimeout(() => { location.href = '/state/approve'; }, 50);"));
+      return;
+    }
+    if (path === '/state/approve') {
+      res.writeHead(302, { location: `${auth}/state/callback?code=c1` });
+      res.end();
+      return;
+    }
+    if (path === '/state/callback') {
+      if (cookieOf('login_session') !== 'login_session=s1') {
+        res.writeHead(400, { 'content-type': 'text/html' });
+        res.end(page('SSO invalid_state'));
+        return;
+      }
+      res.writeHead(302, { location: `${app}/state/done?code=c1` });
+      res.end();
+      return;
+    }
+    if (path === '/state/done') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(page(cookieOf('app_state') === 'app_state=s1' ? 'SSO signed in' : 'SSO no state'));
+      return;
+    }
+
     if (path === '/secfetch') {
       if (req.headers['sec-fetch-dest'] === 'iframe') {
         res.writeHead(403, { 'content-type': 'text/html' });

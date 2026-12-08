@@ -69,9 +69,10 @@ Bookmark and tab filtering runs locally. Submitting a web search sends the searc
 
 ## Limitations
 
-- Some sites cannot work in a frame at all (Google sign-in). Use ↗ / the fallback bar to open them in a tab.
+- Sign-in works inside the panel, including Google sign-in for ChatGPT. A page in the panel is a frame, so the browser would not send or store `SameSite=Lax` / `Strict` cookies when the page itself moves to another site, and sign-in would fail with `invalid_state`. The panel therefore starts those navigations itself, like a normal tab: links and scripts that go to another origin, and redirects that leave the origin the page started from. Those requests carry no `Referer`. A POST that is redirected with 307 / 308 cannot be repeated and still goes without those cookies.
+- Some sites refuse to work in a frame at all. Use ↗ / the fallback bar to open them in a tab.
 - Sign-in recovery works across sites: common login pages, OAuth / SAML URLs and authentication redirects keep the originating page. "Open in tab" and "Move to a browser tab" restart there; reload, session restore and pinning also use that page instead of an expired authentication URL. A directly opened login URL falls back to the callback's site or the login site's home page. OpenAI sign-in without an originating page restarts at ChatGPT.
-- For ChatGPT's `invalid_state`, use "Open in tab", complete a fresh Google sign-in, then reload the panel. A fresh sign-in still depends on the site's cookie and browser requirements; an unfamiliar authentication flow may not be detected.
+- If ChatGPT still shows `invalid_state`, use "Open in tab", complete a fresh sign-in, then reload the panel. Sign-in still depends on the site's cookie and browser requirements; an unfamiliar authentication flow may not be detected.
 - Cloudflare checks (ChatGPT, for example) only finish in desktop layout: in mobile layout the page and its scripts would send different user agents. Use the fallback bar's "Desktop layout" button or 📱/🖥 ([#17](https://github.com/hjosugi/sidepanel/issues/17)).
 - Removing `X-Frame-Options` is safe, but a CSP containing `frame-ancestors` has to have the **whole** CSP header removed, because DNR cannot edit a single directive. This only applies to direct panel frames.
 - The panel is one document, so the browser keeps a single history for all pages kept open. ‹ always moves the visible page back, but a hidden page that navigated after that point is returned to its state at that time.

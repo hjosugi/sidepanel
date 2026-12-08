@@ -340,6 +340,7 @@ export function createViewer({
       httpStatus: null,
       failedUrl: '',
       pendingUrl: '',
+      pendingKind: '',
       loginRecovery: null,
       bypassingCache: false,
     };
@@ -397,6 +398,7 @@ export function createViewer({
     page.httpStatus = null;
     page.failedUrl = '';
     page.pendingUrl = '';
+    page.pendingKind = '';
     page.canGoBack = false;
     page.canGoForward = false;
     page.iframe.classList.remove('loaded');
@@ -517,13 +519,37 @@ export function createViewer({
     }
   }
 
+  /**
+   * ページが別のサイトへ移る遷移を、パネルから始め直す。iframe の中のページが始めた遷移では
+   * SameSite=Lax / Strict の Cookie が送られず保存もされないが、パネルが始めた遷移では
+   * リダイレクトの先まで通常のタブと同じく扱われる（tracker.js の handOff）。
+   */
+  function navigateFrame(page, url, { replace = false } = {}) {
+    if (!/^https?:/i.test(url)) return;
+    page.pendingUrl = url;
+    page.pendingKind = '';
+    try {
+      const frameLocation = page.iframe.contentWindow.location;
+      if (replace) frameLocation.replace(url);
+      else frameLocation.href = url;
+    } catch {
+      page.iframe.src = url;
+    }
+  }
+
   function handlePage(page, data) {
     if (data.type === 'navigating') {
       page.pendingUrl = data.url || '';
+      page.pendingKind = data.kind || '';
+      return;
+    }
+    if (data.type === 'open') {
+      navigateFrame(page, String(data.url), { replace: Boolean(data.replace) });
       return;
     }
     if (data.type === 'page') {
       page.pendingUrl = '';
+      page.pendingKind = '';
       page.loginRecovery = getLoginRecovery(
         data.url || page.url,
         page.loginRecovery || { returnUrl: page.url },
@@ -593,6 +619,16 @@ export function createViewer({
     onRedirect(from, to) {
       const page = pageForUrl(from);
       if (page) handlePage(page, { type: 'page', url: to });
+    },
+    // 同じサイトのリンクから別のサイトへ 302 した遷移（Google → auth.openai.com など）は
+    // tracker では止められないので、リダイレクト先をパネルから開き直す
+    onCrossSiteRedirect(from, to) {
+      const page = pageForUrl(from);
+      if (!page || page.pendingKind === 'traverse') return false;
+      const replace = page.pendingKind === 'replace' || page.pendingKind === 'reload';
+      handlePage(page, { type: 'page', url: to });
+      navigateFrame(page, to, { replace });
+      return true;
     },
     onNestedBlocked(url) {
       for (const page of pages.values()) postToPage(page, { type: 'nested-blocked', url });

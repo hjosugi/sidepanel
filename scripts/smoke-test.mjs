@@ -761,6 +761,40 @@ try {
     await panel.evaluate("document.getElementById('notice').hidden"),
   );
 
+  // ChatGPT と同じく、ログインの state を各サイトの SameSite=Lax Cookie に置くサイトを
+  // パネルの中で最後まで通す。別サイトへの JS の遷移と、同じオリジンから別サイトへの 302 を含む
+  await reset();
+  const stateLogin = `${server.base}/state`;
+  await addBookmark(stateLogin, 'State login');
+  await openBookmark(stateLogin);
+  const stateTitle = await waitFor(
+    async () => {
+      const value = await title();
+      return /^SSO (signed in|no state|invalid_state)$/.test(value) ? value : null;
+    },
+    { timeout: 10000 },
+  ).catch(async () => title());
+  const statePaths = (await logs()).logs
+    .filter((entry) => entry.path.startsWith('/state'))
+    .map((entry) => `${new URL(`http://${entry.headers.host}`).hostname}${entry.path}`);
+  check(
+    'sign-in that keeps its state in SameSite=Lax cookies completes inside the panel',
+    stateTitle === 'SSO signed in',
+    `${stateTitle}: ${statePaths.join(' → ')}`,
+  );
+  check(
+    'cookies set during the sign-in are stored for each site',
+    (await panel.evaluate(`Promise.all([
+      chrome.cookies.get({ url: 'http://127.0.0.2:${new URL(server.base).port}/', name: 'login_session' }),
+      chrome.cookies.get({ url: '${server.base}/', name: 'app_state' }),
+    ]).then((list) => list.every(Boolean))`)) === true,
+  );
+  check(
+    'the restarted navigation does not report an error',
+    (await panel.evaluate("document.getElementById('notice').hidden")) === true,
+    await panel.evaluate("document.getElementById('notice-text').textContent"),
+  );
+
   // #9/#10 large folder: differential updates, scroll retention, content-visibility
   const largeFolderId = await panel.evaluate(`(async () => {
     const folder = await chrome.bookmarks.create({ parentId: '1', title: 'Large' });
