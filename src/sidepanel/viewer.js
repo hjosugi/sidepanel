@@ -50,6 +50,7 @@ export function createViewer({
   settings: initialSettings,
   tabs,
   onListShown,
+  onListHidden,
   onLanguageChange,
   onSearchEngineChange,
 }) {
@@ -69,6 +70,8 @@ export function createViewer({
   const popout = document.getElementById('popout');
   const moveToTab = document.getElementById('move-to-tab');
   const closeTab = document.getElementById('menu-close-page');
+  const suspendOthers = document.getElementById('suspend-others');
+  const suspendDialog = document.getElementById('suspend-dialog');
   const actionError = document.getElementById('action-error');
   const ua = document.getElementById('ua');
   const langButton = document.getElementById('lang');
@@ -81,7 +84,7 @@ export function createViewer({
 
   let settings = initialSettings;
   const pages = new Map();
-  const cookieBridge = createCookieBridge({ getPages: () => [...pages.values()] });
+  const cookieBridge = createCookieBridge({ getPages: () => pages.values() });
   let activeId = null;
   let nextId = 1;
   let clock = 0;
@@ -122,10 +125,7 @@ export function createViewer({
 
   const dock = createDock({
     element: document.getElementById('dock'),
-    onSelectPage(page) {
-      setActive(page);
-      showList(false);
-    },
+    onSelectPage: selectPage,
     onOpenPin: (item) => openUrl(item.url, item.name),
     onClosePage: closePage,
     onTogglePin: togglePin,
@@ -143,6 +143,7 @@ export function createViewer({
   }
 
   function updateDock() {
+    suspendOthers.hidden = ![...pages.values()].some((page) => page !== active() && page.iframe);
     dock.render({
       pins: settings.pins,
       pages: [...pages.values()],
@@ -151,19 +152,19 @@ export function createViewer({
     });
   }
 
-  function updateTitle(page) {
-    if (page && page === active()) updateAddress();
-  }
-
   function isMobileLayout(page) {
     return isMobileHost(settings, hostOf(page.url));
+  }
+
+  function updateHistory(page) {
+    back.disabled = !page?.canGoBack;
+    fwd.disabled = !page?.canGoForward;
   }
 
   function updateToolbar() {
     address.updateLabels();
     const page = active();
-    back.disabled = !page?.canGoBack;
-    fwd.disabled = !page?.canGoForward;
+    updateHistory(page);
     reload.disabled = !page;
     hardReload.disabled = !page;
     popout.disabled = !page;
@@ -189,7 +190,8 @@ export function createViewer({
     menu.setAttribute('aria-expanded', String(listOpen));
     menu.title = t(listOpen ? 'list.close' : 'list.open');
     menu.setAttribute('aria-label', menu.title);
-    langValue.textContent = getLang().toUpperCase();
+    if (langValue.textContent !== getLang().toUpperCase())
+      langValue.textContent = getLang().toUpperCase();
     langButton.setAttribute('aria-label', `${t('lang.label')}: ${getLang().toUpperCase()}`);
     updateZoomControls();
   }
@@ -200,6 +202,7 @@ export function createViewer({
 
   // iframe の CSS zoom はブラウザのズームと同じく、ページの表示幅と devicePixelRatio を変える
   function applyZoom(page) {
+    if (!page.iframe) return;
     const level = pageZoom(page);
     page.iframe.style.zoom = level === 1 ? '' : String(level);
   }
@@ -207,7 +210,7 @@ export function createViewer({
   function updateZoomControls() {
     const page = active();
     const level = page ? pageZoom(page) : settings.zoom;
-    zoomReset.textContent = zoomPercent(level);
+    if (zoomReset.textContent !== zoomPercent(level)) zoomReset.textContent = zoomPercent(level);
     zoomReset.title = t('zoom.reset', { percent: zoomPercent(settings.zoom) });
     zoomReset.setAttribute(
       'aria-label',
@@ -266,32 +269,50 @@ export function createViewer({
     writeLocal('last', { url: page.loginRecovery?.returnUrl || page.url, name: page.name });
   }
 
-  function setActive(page) {
+  function setActive(page, rebuild = false) {
     actionError.hidden = true;
+    if (!page.iframe) {
+      navigate(page, page.loginRecovery?.returnUrl || page.url, page.name);
+      rebuild = true;
+    }
+    const previous = active();
+    if (previous && previous !== page) previous.iframe.hidden = true;
     activeId = page.id;
     page.lastUsed = ++clock;
-    for (const other of pages.values()) other.iframe.hidden = other !== page;
+    if (page.iframe.hidden) page.iframe.hidden = false;
     updateAddress();
     updateToolbar();
     updateNotice();
-    updateDock();
+    if (rebuild) updateDock();
+    else dock.setCurrent(isListOpen() ? null : page);
     saveLast(page);
   }
 
+  function selectPage(page, rebuild = false) {
+    if (isListOpen()) {
+      onListHidden();
+      document.body.classList.remove('list');
+    }
+    setActive(page, rebuild);
+    page.iframe.focus({ preventScroll: true });
+  }
+
   function evict(page) {
-    page.iframe.remove();
+    page.iframe?.remove();
     pages.delete(page.id);
     if (page.id === activeId) activeId = null;
-    updateDock();
   }
 
   function closePage(page) {
     const wasActive = page.id === activeId;
     evict(page);
-    if (!wasActive) return;
+    if (!wasActive) {
+      updateDock();
+      return;
+    }
     const next = [...pages.values()].sort((a, b) => b.lastUsed - a.lastUsed)[0];
     if (next) {
-      setActive(next);
+      setActive(next, true);
       return;
     }
     writeLocal('last', null);
@@ -344,8 +365,6 @@ export function createViewer({
       loginRecovery: null,
       bypassingCache: false,
     };
-    page.iframe = createFrame(page);
-    frames.append(page.iframe);
     pages.set(page.id, page);
     return page;
   }
@@ -390,6 +409,7 @@ export function createViewer({
   }
 
   function navigate(page, url, name = '') {
+    page.iframe ??= createFrame(page);
     page.url = url;
     page.name = name;
     page.title = '';
@@ -405,11 +425,12 @@ export function createViewer({
     applyZoom(page);
     page.iframe.src = url;
     page.iframe.title = t('app.name');
+    // about:blank の読み込みを挟まないよう src を決めてから挿入する。
+    if (!page.iframe.isConnected) frames.append(page.iframe);
     setBusy(true);
-    setActive(page);
   }
 
-  /** force: 同じサイトのページがあっても、このURLへ移動する（アドレス欄からの入力） */
+  /** force は同じサイトでも指定されたパス・クエリ・ハッシュへ移動する。完全一致なら入力中の内容を残す。 */
   function openUrl(url, name = '', { force = false } = {}) {
     if (!/^https?:/i.test(url)) {
       if (/^javascript:/i.test(url)) {
@@ -427,27 +448,29 @@ export function createViewer({
       return;
     }
 
-    const page = reusablePage(url);
-    if (page) {
-      if (force || (page.url !== url && (page.loginRecovery || shouldNavigate(page, url)))) {
-        navigate(page, url, name);
-      } else {
-        if (name) page.name = name;
-        setActive(page);
-      }
-      showList(false);
+    const page = reusablePage(url) ?? createPage();
+    const retry = force && (page.failedUrl || page.loginRecovery);
+    const move = page.url !== url && (force || page.loginRecovery || shouldNavigate(page, url));
+    if (!page.url || retry || move) {
+      navigate(page, url, name);
+      selectPage(page, true);
       return;
     }
-    navigate(createPage(), url, name);
-    showList(false);
+    if (name && name !== page.name) {
+      page.name = name;
+      dock.updateLabel(page, pageText(page));
+    }
+    selectPage(page);
   }
 
   function showList(on) {
     if (!active()) on = true;
+    if (!on && isListOpen()) onListHidden();
     actionError.hidden = true;
     document.body.classList.toggle('list', on);
     updateToolbar();
-    updateDock();
+    if (!active()) updateDock();
+    else dock.setCurrent(on ? null : active());
     if (on) {
       q.focus();
       onListShown?.();
@@ -488,6 +511,10 @@ export function createViewer({
       reloadActive();
       return;
     }
+    if (page !== active()) {
+      scheduleCacheBypassEnd(0);
+      return;
+    }
     page.bypassingCache = true;
     scheduleCacheBypassEnd(CACHE_BYPASS_MAX);
     const url = page.loginRecovery?.returnUrl || page.url;
@@ -499,9 +526,11 @@ export function createViewer({
     await new Promise((resolve) => setTimeout(resolve, HARD_RELOAD_GAP));
     if (pages.get(page.id) !== page || page.iframe !== old) return;
     // src を入れてから DOM に置く（先に置くと about:blank の load で no-cache を早く外してしまう）
-    page.iframe = createFrame(page);
+    old.remove();
+    page.iframe = null;
     navigate(page, url, page.name);
-    old.replaceWith(page.iframe);
+    if (page === active()) setActive(page, true);
+    else updateDock();
     announce(t('reload.hard'));
   }
 
@@ -510,6 +539,7 @@ export function createViewer({
     if (!page) return;
     if (page.loginRecovery) {
       navigate(page, page.loginRecovery.returnUrl, page.name);
+      setActive(page, true);
     } else if (page.notice === 'http' || page.notice === 'error') {
       page.iframe.src = page.url;
       setBusy(true);
@@ -550,29 +580,38 @@ export function createViewer({
     if (data.type === 'page') {
       page.pendingUrl = '';
       page.pendingKind = '';
-      page.loginRecovery = getLoginRecovery(
-        data.url || page.url,
-        page.loginRecovery || { returnUrl: page.url },
-      );
-      page.url = data.url || page.url;
-      page.title = data.title || '';
+      const url = data.url || page.url;
+      const urlChanged = url !== page.url;
+      const title = data.title || '';
+      const titleChanged = title !== page.title;
+      if (urlChanged) {
+        page.loginRecovery = getLoginRecovery(url, page.loginRecovery || { returnUrl: page.url });
+        page.url = url;
+      }
+      page.title = title;
+      const historyChanged =
+        page.canGoBack !== Boolean(data.canGoBack) ||
+        page.canGoForward !== Boolean(data.canGoForward);
       page.canGoBack = Boolean(data.canGoBack);
       page.canGoForward = Boolean(data.canGoForward);
-      if (page.loginRecovery) {
-        setNotice(page, 'login');
-      } else if (data.challenge) {
-        setNotice(page, 'challenge');
-      } else if (page.failedUrl && page.failedUrl === page.url) {
-        // 403 などのエラーページ自体が読み込まれた場合は表示を残す
-      } else {
-        clearNotice(page);
+      const kind = page.loginRecovery ? 'login' : data.challenge ? 'challenge' : null;
+      if (kind && page.notice !== kind) setNotice(page, kind);
+      // 403 などのエラーページ自体が読み込まれた場合は表示を残す
+      else if (!kind && page.notice && page.failedUrl !== page.url) clearNotice(page);
+      if (urlChanged) {
+        applyZoom(page);
+        updateDock();
+      } else if (titleChanged) {
+        dock.updateLabel(page, pageText(page));
       }
-      applyZoom(page);
-      updateDock();
-      if (page === active()) {
-        updateTitle(page);
+      if (page !== active()) return;
+      if (urlChanged) {
+        updateAddress();
         updateToolbar();
         saveLast(page);
+      } else {
+        if (titleChanged) page.iframe.title = pageText(page);
+        if (historyChanged) updateHistory(page);
       }
       return;
     }
@@ -589,7 +628,7 @@ export function createViewer({
 
   addEventListener('message', (event) => {
     for (const page of pages.values()) {
-      if (page.iframe.contentWindow === event.source) {
+      if (page.iframe && page.iframe.contentWindow === event.source) {
         const data = event.data;
         if (data?.__sidepanel !== 1) return;
         if (cookieBridge.handle(event, page)) return;
@@ -602,12 +641,14 @@ export function createViewer({
   function pageForUrl(url) {
     return (
       [...pages.values()].find(
-        (page) => page.url === url || page.failedUrl === url || page.pendingUrl === url,
+        (page) =>
+          page.iframe && (page.url === url || page.failedUrl === url || page.pendingUrl === url),
       ) ?? null
     );
   }
 
   function postToPage(page, message) {
+    if (!page.iframe) return;
     try {
       page.iframe.contentWindow.postMessage({ __sidepanel: 1, ...message }, '*');
     } catch {
@@ -721,6 +762,22 @@ export function createViewer({
   }
   document.getElementById('current-tab').addEventListener('click', openCurrentTab);
   document.getElementById('menu-current-tab').addEventListener('click', openCurrentTab);
+  suspendOthers.addEventListener('click', () => {
+    closeMenu();
+    suspendDialog.returnValue = '';
+    suspendDialog.showModal();
+  });
+  suspendDialog.addEventListener('close', () => {
+    if (suspendDialog.returnValue !== 'suspend') return;
+    for (const page of pages.values()) {
+      if (page === active() || !page.iframe) continue;
+      page.iframe.remove();
+      page.iframe = null;
+      page.pendingUrl = '';
+      page.pendingKind = '';
+    }
+    updateDock();
+  });
   closeTab.addEventListener('click', () => {
     closeMenu();
     const page = active();
@@ -806,6 +863,7 @@ export function createViewer({
   });
 
   addEventListener('keydown', (event) => {
+    if (suspendDialog.open || event.isComposing) return;
     const key = event.key.toLowerCase();
     const mod = event.ctrlKey || event.metaKey;
     // ブラウザと同じく Ctrl+L / Alt+D でアドレス欄へ（パネルにフォーカスがあるとき）

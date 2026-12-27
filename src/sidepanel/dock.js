@@ -41,52 +41,57 @@ export function createDock({
   let pins = [];
   let pages = [];
   let menuTarget = null;
+  const addButton = newTabButton();
 
-  function item(kind, url, label, page, current) {
+  function item(kind) {
     const tab = document.createElement('div');
     tab.className = `dock-item ${kind}`;
-    tab.dataset.url = url;
-    tab.title = label;
     const open = document.createElement('button');
     open.type = 'button';
     open.className = 'dock-open';
-    open.setAttribute('aria-label', label);
     open.setAttribute('aria-keyshortcuts', 'Shift+F10');
     const img = document.createElement('img');
-    Object.assign(img, { alt: '' }, iconSources(url));
+    img.alt = '';
     open.append(img);
     tab.append(open);
     if (kind === 'tab') {
       const text = document.createElement('span');
       text.className = 'dock-title';
-      text.textContent = label;
       open.append(text);
       const close = document.createElement('button');
       close.type = 'button';
       close.className = 'dock-close';
-      close.title = t('dock.close', { name: label });
-      close.setAttribute('aria-label', close.title);
       close.innerHTML =
         '<svg aria-hidden="true" viewBox="0 0 16 16"><path d="m5 5 6 6m0-6-6 6"/></svg>';
       tab.append(close);
     }
-    if (page) {
-      tab.dataset.pageId = String(page.id);
-      tab.dataset.alive = '';
-      if (page === current) {
-        tab.classList.add('current');
-        open.setAttribute('aria-current', 'page');
-      }
-    }
     return tab;
+  }
+
+  function setLabel(tab, label) {
+    if (tab.title !== label) {
+      tab.title = label;
+      tab.firstElementChild.setAttribute('aria-label', label);
+      const text = tab.querySelector('.dock-title');
+      if (text) text.textContent = label;
+    }
+    const close = tab.querySelector('.dock-close');
+    if (!close) return;
+    const title = t('dock.close', { name: label });
+    if (close.title === title) return;
+    close.title = title;
+    close.setAttribute('aria-label', title);
+  }
+
+  function updateLabel(page, label) {
+    const tab = findItem({ pageId: String(page.id) });
+    if (tab) setLabel(tab, label);
   }
 
   function newTabButton() {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'dock-new';
-    button.title = t('dock.new');
-    button.setAttribute('aria-label', button.title);
     button.innerHTML =
       '<svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>';
     return button;
@@ -101,47 +106,96 @@ export function createDock({
    */
   function render(state) {
     const focused = document.activeElement?.closest('.dock-item');
+    const focusTarget = focused && { ...focused.dataset };
     const focusClose = document.activeElement?.classList.contains('dock-close');
     pins = state.pins;
     pages = state.pages;
-    element.hidden = !pins.length && !pages.length;
-    if (element.hidden) {
+    if (!pins.length && !pages.length) {
+      element.hidden = true;
       menu.hidePopover();
       element.replaceChildren();
       return;
     }
+    if (element.hidden) element.hidden = false;
+    // タブを切り替えるたびに画像やボタンを作り直さない。ピンは URL、ページは ID で追う。
+    const existing = new Map();
+    for (const tab of element.querySelectorAll('.dock-item')) {
+      const key = tab.classList.contains('pin') ? tab.dataset.url : tab.dataset.pageId;
+      existing.set(key, tab);
+    }
+    let current;
+    function row(pin, page) {
+      const url = pin?.url ?? (page.loginRecovery?.returnUrl || page.url);
+      const key = pin ? url : String(page.id);
+      const tab = existing.get(key) ?? item(pin ? 'pin' : 'tab');
+      existing.delete(key);
+      if (tab.dataset.url !== url) {
+        tab.dataset.url = url;
+        Object.assign(tab.querySelector('img'), iconSources(url));
+      }
+      const name = page ? state.label(page) : pin.name || url;
+      setLabel(tab, page && !page.iframe ? t('tab.suspended', { name }) : name);
+      if (page && tab.dataset.pageId !== String(page.id)) {
+        tab.dataset.pageId = String(page.id);
+      } else if (!page && tab.hasAttribute('data-page-id')) {
+        delete tab.dataset.pageId;
+      }
+      tab.toggleAttribute('data-alive', Boolean(page?.iframe));
+      tab.toggleAttribute('data-suspended', Boolean(page && !page.iframe));
+      if (page && page === state.current) current = tab;
+      return tab;
+    }
+
     const { pinned, loose } = assignPages(pins, pages);
     const items = pins.map((pin, index) => {
-      const page = pinned.get(pin.url);
-      const label = page ? state.label(page) : pin.name || pin.url;
-      const tab = item('pin', pin.url, label, page, state.current);
-      tab.dataset.pin = String(index);
-      tab.draggable = true;
+      const tab = row(pin, pinned.get(pin.url));
+      if (tab.dataset.pin !== String(index)) tab.dataset.pin = String(index);
+      if (!tab.draggable) tab.draggable = true;
       return tab;
     });
-    for (const page of loose) {
-      items.push(
-        item(
-          'tab',
-          page.loginRecovery?.returnUrl || page.url,
-          state.label(page),
-          page,
-          state.current,
-        ),
-      );
+    for (const page of loose) items.push(row(null, page));
+    if (addButton.title !== t('dock.new')) {
+      addButton.title = t('dock.new');
+      addButton.setAttribute('aria-label', addButton.title);
     }
-    element.replaceChildren(...items, newTabButton());
-    if (focused) {
-      const tab = findItem(focused.dataset) ?? element.querySelector('.current, .dock-item');
+    for (const stale of existing.values()) stale.remove();
+    items.push(addButton);
+    let moved = false;
+    for (const [i, tab] of items.entries()) {
+      if (element.children[i] === tab) continue;
+      element.insertBefore(tab, element.children[i] ?? null);
+      moved = true;
+    }
+    select(current, moved);
+    if (
+      focused &&
+      (focused !== document.activeElement?.closest('.dock-item') ||
+        focused.dataset.pageId !== focusTarget.pageId)
+    ) {
+      const tab = findItem(focusTarget) ?? element.querySelector('.current, .dock-item');
       const button = focusClose && tab?.querySelector('.dock-close');
       (button || tab?.querySelector('.dock-open') || element.querySelector('.dock-new')).focus({
         preventScroll: true,
       });
     }
     if (menu.matches(':popover-open')) updateMenu();
-    element
-      .querySelector('[aria-current]')
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  function select(current, moved = false) {
+    const previous = element.querySelector('.current');
+    if (previous !== current) {
+      previous?.classList.remove('current');
+      previous?.firstElementChild.removeAttribute('aria-current');
+      current?.classList.add('current');
+      current?.firstElementChild.setAttribute('aria-current', 'page');
+    }
+    if (current && (moved || current !== previous)) {
+      current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+
+  function setCurrent(page) {
+    select(page && findItem({ pageId: String(page.id) }));
   }
 
   function pageOf(target) {
@@ -282,5 +336,5 @@ export function createDock({
     if (from !== target.dataset.url) onMovePin(from, target.dataset.url);
   });
 
-  return { render };
+  return { render, setCurrent, updateLabel };
 }

@@ -23,6 +23,8 @@ A zero-build Chrome MV3 extension that puts your bookmarks in the side panel and
 - Desktop layout by default. Switch a site to mobile layout with 📱 in the toolbar (🖥 switches it back); the panel then sends a mobile UA, Client Hints and `navigator.userAgent` for that site, and remembers the choice. To use mobile layout for every site, turn it on in Settings
 - Hard reload: <kbd>Shift</kbd>+click reload, ⋯ → Hard reload, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> / <kbd>Shift</kbd>+<kbd>F5</kbd> while the panel has focus. It recreates the page's frame and fetches its files again without the cache, for a site that fails to load after an update. <kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>F5</kbd> reload the page instead of the panel
 - Keep several pages alive (3 by default, 1–5 in Settings). Switching tabs keeps each page as it was, so Gmail ⇄ Claude ⇄ Keep switches without reloading
+- Enter the exact URL of a loaded panel page or select it from the open browser tabs to resume the page with your draft intact. Use Reload when you want to refresh it
+- To free memory, choose **⋯ → Suspend other panel tabs** and confirm. Your current page stays open. Other panel tabs stop running and may lose unsaved input. A dashed line marks each suspended tab. Select it to reload the page. Ordinary browser tabs are unaffected
 - Claude's chat list works in the panel: Claude hides it inside frames, so for the sites in Settings (Claude by default) the panel hides that the page is in a frame
 - Page titles and SPA (`pushState`) URLs are tracked from a content script
 - Fallback bar for HTTP errors, sign-in pages and Cloudflare checks, with "Open in tab"
@@ -65,7 +67,7 @@ The mobile UA is never sent to Cloudflare's challenge frame (`challenges.cloudfl
 | `webRequest` | Observe the current frame URLs, HTTP failures and the original embedding headers (read-only) |
 | `cookies` | Give panel frames the same non-HttpOnly view of `document.cookie` as a normal tab |
 
-Bookmark and tab filtering runs locally. Submitting a web search sends the search terms to the selected engine. [Privacy policy](docs/PRIVACY.md)
+Bookmark and tab filtering runs locally. The first bookmark search indexes titles and URLs in memory. Editing bookmarks or leaving the list closed for a minute clears the index. Space-separated words must all match. The browser handles quoted bookmark searches. Submitting a web search sends the search terms to the selected engine. [Privacy policy](docs/PRIVACY.md)
 
 ## Limitations
 
@@ -108,6 +110,7 @@ pnpm run release:zip    # release:check, then .release/ artifacts
 | Command | What it does |
 | --- | --- |
 | `pnpm run lint` | Biome, plus manifest / packaged-file / i18n checks |
+| `pnpm run bench` | Measure the panel in a temporary profile with 3,000 bookmarks, 12 pins and two local sites. Reports median milliseconds through layout for seven searches and clears, 50 tab switches and seven batches of 50 page updates. Set `EXTENSION_DIR` to compare another unpacked build. |
 | `pnpm run test:unit` | Pure functions: rules, embedding check, cookie parsing, settings, address parsing and pin matching |
 | `pnpm test` | Loads the extension into headless Brave (or `BROWSER_BIN`), opens the real side panel and checks DNR headers, SPA tracking, mobile UA, fallbacks, nested-frame blocking, the cookie shim, the frame-check shim, the address bar, open tabs, pins, the startup page, settings and rule cleanup against a local server |
 | `pnpm run release:package` | Only build `.release/sidepanel-bookmarks-vX.Y.Z.zip` and its checksum, metadata, notes and tester guide |

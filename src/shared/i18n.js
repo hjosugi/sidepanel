@@ -13,6 +13,12 @@ const MESSAGES = {
     'tab.import': 'Open current browser tab in panel',
     'tab.move': 'Move panel page to a new browser tab',
     'tab.close': 'Close panel tab',
+    'tab.suspend': 'Suspend other panel tabs',
+    'tab.suspendWarning':
+      'Keep this page open and free memory used by the other panel tabs. Their work will stop and unsaved input may be lost. Select a suspended tab to reload it.',
+    'tab.cancel': 'Cancel',
+    'tab.confirmSuspend': 'Suspend tabs',
+    'tab.suspended': 'Suspended · {name}',
     'tab.actions': 'Panel tab actions',
     'tab.unavailable': 'Select a browser tab with an HTTP or HTTPS page, then try again.',
     'tab.openFailed': 'Could not open a browser tab. The page is still in the panel.',
@@ -115,6 +121,12 @@ const MESSAGES = {
     'tab.import': '現在のブラウザータブをパネルで開く',
     'tab.move': 'パネルのページを新しいブラウザータブに移動',
     'tab.close': 'パネルのタブを閉じる',
+    'tab.suspend': '他のパネルタブを休止',
+    'tab.suspendWarning':
+      '今のページを残し、他のパネルタブのメモリを解放します。処理は停止し、未送信の入力が消えることがあります。休止したタブは選ぶと再読み込みします。',
+    'tab.cancel': 'キャンセル',
+    'tab.confirmSuspend': '休止する',
+    'tab.suspended': '休止中 · {name}',
     'tab.actions': 'パネルのタブ操作',
     'tab.unavailable':
       'HTTP または HTTPS のページをブラウザーで選んでから、もう一度お試しください。',

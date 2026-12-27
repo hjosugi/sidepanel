@@ -21,7 +21,11 @@
   function isChallenge() {
     return (
       /just a moment|attention required|checking your browser/i.test(document.title) ||
-      Boolean(document.querySelector('#challenge-form, #challenge-stage, #cf-challenge-running'))
+      Boolean(
+        document.getElementById('challenge-form') ||
+          document.getElementById('challenge-stage') ||
+          document.getElementById('cf-challenge-running'),
+      )
     );
   }
 

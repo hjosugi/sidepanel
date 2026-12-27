@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseCookieWrite } from '../src/sidepanel/cookies.js';
+import { createCookieBridge, parseCookieWrite } from '../src/sidepanel/cookies.js';
 
 const base = 'https://app.example.com/chat/123';
 const now = Date.parse('2026-01-01T00:00:00Z');
@@ -59,4 +59,44 @@ test('SameSite=None needs Secure', () => {
 test('a hostile Path cannot add a query', () => {
   assert.equal(parse('a=1; Path=/x?y=1#z').set.path, '/x');
   assert.equal(parse('a=1; Path=relative').set.path, '/');
+});
+
+test('batch changes by matching domain and skip suspended or unrelated pages', (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const reads = [];
+  const original = globalThis.chrome;
+  context.after(() => {
+    if (original) globalThis.chrome = original;
+    else delete globalThis.chrome;
+  });
+  let changed;
+  globalThis.chrome = {
+    cookies: {
+      onChanged: {
+        addListener(fn) {
+          changed = fn;
+        },
+      },
+      async getAll({ url }) {
+        reads.push(url);
+        return [];
+      },
+    },
+  };
+  const frame = { contentWindow: { postMessage() {} } };
+  const pages = [
+    { url: base, iframe: frame },
+    { url: 'https://example.com/', iframe: frame },
+    { url: 'https://notexample.com/', iframe: frame },
+    { url: 'https://other.example.com/', iframe: null },
+  ];
+  createCookieBridge({ getPages: () => pages });
+  for (let i = 0; i < 50; ++i) changed({ cookie: { domain: '.example.com' } });
+  changed({ cookie: { domain: 'notexample.com', httpOnly: true } });
+  context.mock.timers.tick(100);
+  assert.deepEqual(reads, [base, 'https://example.com/']);
+  reads.length = 0;
+  changed({ cookie: { domain: 'example.com', hostOnly: true } });
+  context.mock.timers.tick(100);
+  assert.deepEqual(reads, ['https://example.com/']);
 });

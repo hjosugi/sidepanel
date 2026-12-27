@@ -1,6 +1,6 @@
 const ROW = 'summary, .bm:not(.unsupported)';
 
-export function createTreeNavigation(tree, searchInput) {
+export function createTreeNavigation(tree, searchInput, groups) {
   let tabStop = null;
   const rows = document.createTreeWalker(tree, NodeFilter.SHOW_ELEMENT, (el) => {
     // 閉じたフォルダでは見出しだけを辿る。表示判定のためのレイアウト計算は不要。
@@ -8,6 +8,11 @@ export function createTreeNavigation(tree, searchInput) {
       return NodeFilter.FILTER_REJECT;
     }
     if (el.tagName === 'DETAILS') return NodeFilter.FILTER_SKIP;
+    if (el.classList.contains('row-group')) {
+      // End キーや矢印で、まだ画面に出ていない行にも直接移動できる。
+      groups.mount(el);
+      return NodeFilter.FILTER_SKIP;
+    }
     return el.matches(ROW) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
   });
 

@@ -1,6 +1,8 @@
 import { t } from '../shared/i18n.js';
 import { readLocal, writeLocal } from '../shared/store.js';
 import { iconSources, toUrl, webSearchUrl } from '../shared/urls.js';
+import { createRowGroups, MAX_INLINE_ROWS } from './row-groups.js';
+import { createBookmarkSearch } from './search.js';
 import { createTreeNavigation } from './tree-navigation.js';
 
 const SEARCH_PAGE = 200;
@@ -15,15 +17,20 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
   const status = document.getElementById('status');
   const bmTemplate = document.getElementById('bm-template');
   const folderTemplate = document.getElementById('folder-template');
-  const navigation = createTreeNavigation(tree, q);
+  const groups = createRowGroups(tree);
+  const bookmarks = createBookmarkSearch(chrome.bookmarks, () => rootCache);
+  const navigation = createTreeNavigation(tree, q, groups);
 
   const expanded = new Set((readLocal('open', ['1']) ?? ['1']).map(String));
   let dirty = true;
   let renderSeq = 0;
   let renderedQuery = '';
-  const rootCache = new Map();
+  let rootCache;
+  let listScroll = 0;
+  let tabsDirty = false;
   let timer;
   let tabsTimer;
+  let releaseTimer;
   let tabsOpen = readLocal('tabsOpen', true) !== false;
   tabs.onChange(scheduleTabsRender);
 
@@ -95,9 +102,10 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
   }
 
   function fillTabsFolder(d, list) {
+    groups.forget(d);
     for (const el of folderChildren(d)) el.remove();
     d.querySelector(':scope > summary .count').textContent = String(list.length);
-    d.append(...list.map(tabItem));
+    if (d.open) groups.append(d, list, tabItem);
   }
 
   /** 検索中は常に開く。開閉の状態は検索していないときだけ覚える */
@@ -124,13 +132,13 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
     empty.textContent = q.value.trim() ? t('empty.search') : t('empty.none');
   }
 
-  async function loadFolder(d) {
+  async function loadFolder(d, cached) {
     if (d.dataset.loaded) return;
     d.dataset.loaded = '1';
     const id = d.dataset.id;
     let children;
     try {
-      children = rootCache.get(id) ?? (await chrome.bookmarks.getChildren(id));
+      children = cached ?? (await chrome.bookmarks.getChildren(id));
     } catch {
       delete d.dataset.loaded;
       expanded.delete(id);
@@ -138,20 +146,21 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
       d.open = false;
       return;
     }
-    rootCache.delete(id);
     if (!d.isConnected) return;
-    d.append(...children.map(item));
-    loadOpenFolders(d);
+    groups.append(d, children, item);
     navigation.reset();
     updateEmpty();
+    return loadOpenFolders(d);
   }
 
-  function loadOpenFolders(root = tree) {
-    for (const d of root.querySelectorAll('details[open]:not([data-loaded])')) loadFolder(d);
+  function loadOpenFolders(root) {
+    const open = root.querySelectorAll('details[open]:not([data-loaded])');
+    return Promise.all(Array.from(open, (d) => loadFolder(d)));
   }
 
   function renderSearch(hits, tabHits) {
     let shown = Math.min(hits.length, SEARCH_PAGE);
+    groups.forget(tree);
     tree.replaceChildren(
       ...(tabHits.length ? [tabsFolder(tabHits, true)] : []),
       ...hits.slice(0, shown).map(item),
@@ -186,7 +195,7 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
     return Promise.all(
       roots.map(async (root) => ({
         root,
-        children: await chrome.bookmarks.getChildren(root.id).catch(() => []),
+        children: await chrome.bookmarks.getChildren(root.id).catch(() => null),
       })),
     );
   }
@@ -194,40 +203,34 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
   async function render() {
     const seq = ++renderSeq;
     const query = q.value.trim();
-    const scroll = tree.scrollTop;
-    rootCache.clear();
+    if (!renderedQuery && visible() && tree.childElementCount) listScroll = tree.scrollTop;
+    tabsDirty = false;
 
     if (query) {
-      const [hits, tabHits] = await Promise.all([
-        chrome.bookmarks
-          .search(query)
-          .then((nodes) => nodes.filter((node) => node.url))
-          .catch(() => []),
-        tabs.search(query),
-      ]);
+      const [hits, tabHits] = await Promise.all([bookmarks.search(query), tabs.search(query)]);
       if (seq !== renderSeq || query !== q.value.trim()) return;
       renderSearch(hits, tabHits);
       announce(t('search.count', { count: hits.length + tabHits.length }));
     } else {
-      const [folders, openTabs] = await Promise.all([getRootFolders(), tabs.list()]);
+      rootCache ??= getRootFolders();
+      const [folders, openTabs] = await Promise.all([rootCache, tabs.list()]);
       if (seq !== renderSeq || q.value.trim()) return;
-      const shown = [];
-      for (const { root, children } of folders) {
-        if (!children.length) continue;
-        rootCache.set(root.id, children);
-        shown.push(item(root));
-      }
+      const nonempty = folders.filter(({ children }) => children?.length);
+      const shown = nonempty.map(({ root }) => item(root));
+      groups.forget(tree);
       tree.replaceChildren(...(openTabs.length ? [tabsFolder(openTabs)] : []), ...shown);
-      loadOpenFolders();
+      // 検索解除で元の位置へ戻すときは、開いた子フォルダの高さも必要になる。
+      await Promise.all(shown.map((d, i) => d.open && loadFolder(d, nonempty[i].children)));
+      if (seq !== renderSeq || q.value.trim()) return;
     }
 
     renderedQuery = query;
     updateEmpty();
-    tree.scrollTop = scroll;
+    tree.scrollTop = query ? 0 : listScroll;
     navigation.reset();
   }
 
-  function scheduleRender() {
+  function scheduleRender(delay = 150) {
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (!visible()) {
@@ -235,30 +238,32 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
         return;
       }
       render();
-    }, 150);
+    }, delay);
   }
 
   // タブはよく変わるので、検索していなければタブのフォルダだけ作り直す
   function scheduleTabsRender() {
     clearTimeout(tabsTimer);
+    tabsDirty = true;
+    if (!visible()) return;
     tabsTimer = setTimeout(() => {
-      if (!visible()) {
-        dirty = true;
-        return;
-      }
+      if (!visible() || !tabsDirty) return;
       if (q.value.trim()) render();
       else renderTabs();
     }, 150);
   }
 
   async function renderTabs() {
+    tabsDirty = false;
     const seq = renderSeq;
     const openTabs = await tabs.list();
     if (seq !== renderSeq || q.value.trim()) return;
     const d = tree.querySelector(`:scope > details[data-id="${TABS_ID}"]`);
-    if (!openTabs.length) d?.remove();
-    else if (d) fillTabsFolder(d, openTabs);
-    else tree.prepend(tabsFolder(openTabs));
+    if (!openTabs.length && d) {
+      groups.forget(d);
+      d.remove();
+    } else if (d) fillTabsFolder(d, openTabs);
+    else if (openTabs.length) tree.prepend(tabsFolder(openTabs));
     navigation.reset();
     updateEmpty();
   }
@@ -267,10 +272,25 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
     const d = folderEl(id);
     if (!d) return;
     delete d.dataset.loaded;
+    groups.forget(d);
     for (const el of folderChildren(d)) el.remove();
   }
 
-  async function refreshFolder(id) {
+  // 大量追加や並べ替えの連続通知でフォルダ全体を何度も取得しない。
+  const refreshTimers = new Map();
+  function refreshFolder(id) {
+    clearTimeout(refreshTimers.get(id));
+    refreshTimers.set(
+      id,
+      setTimeout(() => {
+        refreshTimers.delete(id);
+        if (!visible()) dirty = true;
+        else if (!q.value.trim() && !renderedQuery) reloadFolder(id);
+      }, 50),
+    );
+  }
+
+  async function reloadFolder(id) {
     if (id === '0' || id === undefined) {
       scheduleRender();
       return;
@@ -292,20 +312,30 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
       d.open = false;
       return;
     }
-    if (seq !== renderSeq || !d.isConnected) return;
+    if (seq !== renderSeq || !d.isConnected || refreshTimers.has(id)) return;
+    groups.forget(d);
     for (const el of folderChildren(d)) el.remove();
-    d.append(...children.map(item));
+    groups.append(d, children, item);
     loadOpenFolders(d);
     navigation.reset();
     updateEmpty();
   }
 
-  chrome.bookmarks.onCreated.addListener((_id, node) => {
-    rootCache.clear();
-    if (!visible() || q.value.trim()) {
-      dirty = true;
-      return;
+  function invalidateBookmarks() {
+    rootCache = null;
+    bookmarks.clear();
+    if (!visible()) dirty = true;
+    else if (q.value.trim() || renderedQuery) {
+      ++renderSeq;
+      scheduleRender();
+    } else {
+      return false;
     }
+    return true;
+  }
+
+  chrome.bookmarks.onCreated.addListener((_id, node) => {
+    if (invalidateBookmarks()) return;
     if (node.parentId === '0' || node.parentId === undefined) {
       scheduleRender();
       return;
@@ -323,7 +353,11 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
       loadFolder(d);
       return;
     }
-    if (typeof node.index !== 'number') {
+    if (
+      typeof node.index !== 'number' ||
+      d.childElementCount > MAX_INLINE_ROWS ||
+      d.querySelector(':scope > .row-group')
+    ) {
       refreshFolder(node.parentId);
       return;
     }
@@ -333,41 +367,43 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
     updateEmpty();
   });
 
-  chrome.bookmarks.onRemoved.addListener((id) => {
-    rootCache.clear();
+  chrome.bookmarks.onRemoved.addListener((id, info) => {
     const removed = byId(id);
     if (removed) {
       for (const nested of removed.querySelectorAll('[data-id]'))
         expanded.delete(nested.dataset.id);
     }
-    expanded.delete(String(id));
-    persistExpanded();
-    if (!visible() || q.value.trim()) {
-      dirty = true;
+    if (expanded.delete(String(id)) || removed?.tagName === 'DETAILS') persistExpanded();
+    if (invalidateBookmarks()) return;
+    if (folderEl(info.parentId)?.querySelector(':scope > .row-group')) {
+      refreshFolder(info.parentId);
       return;
     }
     if (!removed) return;
     const root = removed.closest('#tree > details');
+    groups.forget(removed);
     removed.remove();
-    if (root && !root.querySelector('.bm, details')) root.remove();
+    if (root && !root.querySelector('.bm, details, .row-group')) root.remove();
     navigation.reset();
     updateEmpty();
   });
 
   chrome.bookmarks.onChanged.addListener(async (id) => {
-    rootCache.clear();
-    if (!visible() || q.value.trim()) {
-      dirty = true;
-      return;
-    }
-    const el = byId(id);
-    if (!el) return;
+    if (invalidateBookmarks()) return;
+    const seq = renderSeq;
     let node;
     try {
       [node] = await chrome.bookmarks.get(id);
     } catch {
       return;
     }
+    if (seq !== renderSeq || !node) return;
+    if (folderEl(node.parentId)?.querySelector(':scope > .row-group')) {
+      refreshFolder(node.parentId);
+      return;
+    }
+    const el = byId(id);
+    if (!el) return;
     if (el.tagName === 'DETAILS') {
       el.querySelector('summary span').textContent = node.title || t('bookmark.folder');
     } else {
@@ -377,26 +413,19 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
   });
 
   chrome.bookmarks.onMoved.addListener((_id, info) => {
-    rootCache.clear();
-    if (!visible() || q.value.trim()) {
-      dirty = true;
-      return;
-    }
+    if (invalidateBookmarks()) return;
     refreshFolder(info.parentId);
     if (info.oldParentId !== info.parentId) refreshFolder(info.oldParentId);
   });
 
   chrome.bookmarks.onChildrenReordered.addListener((id) => {
-    rootCache.clear();
-    if (!visible() || q.value.trim()) {
-      dirty = true;
-      return;
-    }
+    if (invalidateBookmarks()) return;
     refreshFolder(id);
   });
 
   chrome.bookmarks.onImportEnded.addListener(() => {
-    rootCache.clear();
+    rootCache = null;
+    bookmarks.clear();
     dirty = false;
     if (visible()) render();
     else dirty = true;
@@ -415,6 +444,7 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
           tabsOpen = d.open;
           writeLocal('tabsOpen', tabsOpen);
         }
+        if (d.open && d.childElementCount === 1) renderTabs();
         return;
       }
       if (d.open) expanded.add(id);
@@ -466,15 +496,22 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
     const query = q.value.trim();
     if (query) onOpen(webSearchUrl(query, getSearchEngine()), '', { force: true });
   });
-  q.addEventListener('input', () => {
+  q.addEventListener('input', (event) => {
     updateWebSearch();
-    scheduleRender();
+    if (!event.isComposing) scheduleRender(0);
   });
+  q.addEventListener('compositionend', () => scheduleRender(0));
   q.addEventListener('keydown', async (event) => {
+    if (event.isComposing) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
+      if (renderedQuery !== q.value.trim()) {
+        clearTimeout(timer);
+        await render();
+        if (!visible() || renderedQuery !== q.value.trim()) return;
+      }
       navigation.firstRow()?.focus();
-    } else if (event.key === 'Enter' && !event.isComposing) {
+    } else if (event.key === 'Enter') {
       const query = q.value.trim();
       if (!query) return;
       event.preventDefault();
@@ -497,12 +534,31 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
   return {
     updateWebSearch,
     onListShown() {
-      if (dirty) {
+      clearTimeout(releaseTimer);
+      if (dirty || renderedQuery !== q.value.trim() || (tabsDirty && renderedQuery)) {
         dirty = false;
         render();
+      } else if (tabsDirty) {
+        renderTabs();
       } else {
         navigation.reset();
       }
+    },
+    onListHidden() {
+      // ページを使い続けている間は、一覧や検索用データを保持し続けない。
+      if (!renderedQuery) listScroll = tree.scrollTop;
+      clearTimeout(releaseTimer);
+      releaseTimer = setTimeout(() => {
+        if (visible()) return;
+        ++renderSeq;
+        dirty = true;
+        rootCache = null;
+        bookmarks.clear();
+        tabs.clear();
+        groups.forget(tree);
+        tree.replaceChildren();
+        navigation.reset();
+      }, 60000);
     },
     updateLanguage() {
       updateWebSearch();

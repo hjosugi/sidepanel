@@ -5,11 +5,14 @@
   --mute: #5f6368;
   --hover: #0000000d;
   --line: #0000001a;
-  --accent: #1a73e8;
+  --accent: #185abc;
   --notice: #e8f0fe;
   --strip: #eef1f5;
+  --body-size: 13px;
+  --secondary-size: calc(12rem / 13);
+  --symbol-size: 16px;
   font:
-    13px / 1.4 system-ui,
+    var(--body-size) / 1.4 system-ui,
     sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -34,6 +37,8 @@ body {
   margin: 0;
 }
 body {
+  /* 拡張ページに適用されるブラウザ既定の body の縮小を防ぐ */
+  font: inherit;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -46,7 +51,7 @@ header {
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 36px;
+  height: max(36px, 1.8rem);
   padding: 0 4px;
   border-bottom: 1px solid var(--line);
 }
@@ -86,7 +91,7 @@ svg {
 #address {
   flex: 1;
   min-width: 0;
-  height: 26px;
+  height: max(26px, 1.5rem);
   margin: 0 2px;
   padding: 0 6px;
   border: 1px solid transparent;
@@ -128,6 +133,8 @@ body.list #menu .close {
   top: calc(anchor(bottom) + 4px);
   right: anchor(right);
   min-width: 210px;
+  max-height: calc(100dvh - max(36px, 1.8rem) - 12px);
+  overflow: auto;
 }
 #dock-menu {
   inset: auto;
@@ -162,15 +169,45 @@ body.list #menu .close {
   justify-content: flex-start;
   gap: 10px;
   width: 100%;
-  height: 32px;
-  padding: 0 10px;
+  min-height: 32px;
+  height: auto;
+  padding: 0.15em 10px;
   color: var(--fg);
 }
-.menu-item span:first-of-type {
+.menu-item :where(span:first-of-type) {
   flex: 1;
 }
 .menu-item svg {
   flex: none;
+}
+#suspend-dialog {
+  box-sizing: border-box;
+  width: min(24rem, 100% - 24px);
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+#suspend-dialog form > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+#suspend-dialog button {
+  width: auto;
+  min-height: 32px;
+  height: auto;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  color: var(--fg);
+}
+#suspend-dialog button[value="suspend"] {
+  background: var(--fg);
+  color: var(--bg);
 }
 #list-actions {
   flex: none;
@@ -185,9 +222,11 @@ body.list #menu .close {
 .menu-value {
   width: auto;
   min-width: 48px;
+  height: auto;
+  min-height: 28px;
   padding: 0 6px;
   color: var(--mute);
-  font-size: 12px;
+  font-size: var(--secondary-size);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -239,7 +278,7 @@ body.busy #progress {
   padding: 6px 8px 6px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--notice);
-  font-size: 12px;
+  font-size: var(--secondary-size);
 }
 #notice[hidden] {
   display: none;
@@ -258,7 +297,7 @@ body.busy #progress {
   border-radius: 12px;
   background: var(--bg);
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--secondary-size);
   white-space: nowrap;
 }
 #notice-close {
@@ -266,7 +305,7 @@ body.busy #progress {
   width: 24px;
   height: auto;
   min-height: 24px;
-  font-size: 16px;
+  font-size: var(--symbol-size);
 }
 
 main {
@@ -332,6 +371,7 @@ body.list #list {
   flex-direction: column;
 }
 #tree {
+  --row-height: max(28px, 1.6em);
   flex: 1;
   overflow-y: auto;
   padding: 0 4px 8px;
@@ -350,7 +390,7 @@ summary,
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 28px;
+  height: var(--row-height);
   padding: 0 8px;
   border-radius: 6px;
   color: inherit;
@@ -358,7 +398,33 @@ summary,
   white-space: nowrap;
   cursor: pointer;
   content-visibility: auto;
-  contain-intrinsic-size: auto 28px;
+  contain-intrinsic-size: auto var(--row-height);
+}
+summary {
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::before {
+  content: "›";
+  flex: none;
+  width: 16px;
+  text-align: center;
+  font-size: var(--symbol-size);
+  color: var(--mute);
+  transition: rotate 0.1s;
+}
+details[open] > summary::before {
+  rotate: 90deg;
+}
+details > details,
+details > .bm,
+.row-group {
+  margin-left: 12px;
+}
+.row-group {
+  height: calc(var(--rows) * var(--row-height));
 }
 summary:hover,
 .bm:hover {
@@ -378,28 +444,6 @@ summary span,
 #web-search span {
   white-space: nowrap;
 }
-summary {
-  list-style: none;
-}
-summary::-webkit-details-marker {
-  display: none;
-}
-summary::before {
-  content: "›";
-  flex: none;
-  width: 16px;
-  text-align: center;
-  font-size: 16px;
-  color: var(--mute);
-  transition: rotate 0.1s;
-}
-details[open] > summary::before {
-  rotate: 90deg;
-}
-details > details,
-details > .bm {
-  margin-left: 12px;
-}
 .bm img {
   flex: none;
   width: 16px;
@@ -409,7 +453,7 @@ summary .count {
   margin-left: auto;
   padding-left: 8px;
   color: var(--mute);
-  font-size: 12px;
+  font-size: var(--secondary-size);
 }
 .bm.unsupported {
   opacity: 0.45;
@@ -419,11 +463,12 @@ summary .count {
 #more {
   display: block;
   width: auto;
-  height: 28px;
+  min-height: 28px;
+  height: auto;
   margin: 4px 8px;
   padding: 0 10px;
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--secondary-size);
   text-align: left;
 }
 
@@ -440,6 +485,7 @@ summary .count {
 }
 
 #dock {
+  --tab-height: max(30px, 1.5rem);
   flex: none;
   display: flex;
   align-items: flex-end;
@@ -459,7 +505,7 @@ summary .count {
   min-width: 64px;
   display: flex;
   align-items: center;
-  height: 30px;
+  height: var(--tab-height);
   border: 1px solid transparent;
   border-bottom: 0;
   border-radius: 8px 8px 0 0;
@@ -476,7 +522,7 @@ summary .count {
 }
 .dock-item.current {
   z-index: 1;
-  height: 31px;
+  height: calc(var(--tab-height) + 1px);
   margin-bottom: -1px;
   border-color: var(--line);
   background: var(--bg);
@@ -504,6 +550,9 @@ summary .count {
   border-radius: 50%;
   background: var(--mute);
 }
+.dock-item[data-suspended] {
+  border-bottom: 2px dashed var(--mute);
+}
 .dock-open {
   flex: 1;
   display: flex;
@@ -521,11 +570,6 @@ summary .count {
   background: none;
   color: inherit;
 }
-.dock-open:focus-visible,
-.dock-close:focus-visible,
-.dock-new:focus-visible {
-  outline-offset: -2px;
-}
 .pin .dock-open {
   justify-content: center;
   padding: 0;
@@ -539,7 +583,7 @@ summary .count {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--secondary-size);
 }
 .dock-close {
   flex: none;
@@ -553,11 +597,6 @@ summary .count {
   width: 12px;
   height: 12px;
 }
-.dock-item.current .dock-close,
-.dock-item:hover .dock-close,
-.dock-close:focus-visible {
-  opacity: 1;
-}
 .dock-new {
   flex: none;
   align-self: center;
@@ -565,4 +604,14 @@ summary .count {
   height: 26px;
   margin: 0 2px 2px;
   border-radius: 50%;
+}
+.dock-open:focus-visible,
+.dock-close:focus-visible,
+.dock-new:focus-visible {
+  outline-offset: -2px;
+}
+.dock-close:focus-visible,
+.dock-item.current .dock-close,
+.dock-item:hover .dock-close {
+  opacity: 1;
 }

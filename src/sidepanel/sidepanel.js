@@ -30,6 +30,7 @@ viewer = createViewer({
   settings,
   tabs,
   onListShown: () => bookmarks.onListShown(),
+  onListHidden: bookmarks.onListHidden,
   onLanguageChange: () => bookmarks.updateLanguage(),
   onSearchEngineChange: bookmarks.updateWebSearch,
 });

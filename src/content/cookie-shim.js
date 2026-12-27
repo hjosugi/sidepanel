@@ -11,6 +11,7 @@
 
   const CACHE_KEY = 'spb:cookie-jar';
   let jar = null;
+  let cookieText;
 
   try {
     const cached = sessionStorage.getItem(CACHE_KEY);
@@ -21,6 +22,7 @@
 
   function persist() {
     if (!jar) return;
+    cookieText = undefined;
     try {
       sessionStorage.setItem(CACHE_KEY, JSON.stringify([...jar]));
     } catch {
@@ -57,7 +59,8 @@
     enumerable: true,
     get() {
       if (jar && this === document) {
-        return [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
+        cookieText ??= [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
+        return cookieText;
       }
       return descriptor.get.call(this);
     },

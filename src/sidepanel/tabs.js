@@ -10,7 +10,7 @@ export function createTabs() {
     })
     .catch(() => {});
 
-  async function list(filter = {}) {
+  async function query(filter) {
     await ready;
     let tabs = [];
     try {
@@ -24,8 +24,19 @@ export function createTabs() {
       .map(({ id, url, title }) => ({ id, url, title: title || '' }));
   }
 
+  // 一覧表示と入力のたびに全タブを問い合わせず、ウィンドウ内の変更で無効にする。
+  let snapshot;
+  function clear() {
+    snapshot = null;
+  }
+
+  function list() {
+    snapshot ??= query({});
+    return snapshot;
+  }
+
   async function current() {
-    const [tab] = await list({ active: true });
+    const [tab] = await query({ active: true });
     return tab ?? null;
   }
 
@@ -53,17 +64,22 @@ export function createTabs() {
     }
   }
 
-  function onChange(notify) {
+  function onChange(listener) {
+    function notify() {
+      clear();
+      listener();
+    }
     const mine = (id) => id === windowId;
     chrome.tabs.onCreated.addListener((tab) => mine(tab.windowId) && notify());
     chrome.tabs.onRemoved.addListener((_id, info) => mine(info.windowId) && notify());
     chrome.tabs.onMoved.addListener((_id, info) => mine(info.windowId) && notify());
     chrome.tabs.onAttached.addListener((_id, info) => mine(info.newWindowId) && notify());
     chrome.tabs.onDetached.addListener((_id, info) => mine(info.oldWindowId) && notify());
+    chrome.tabs.onReplaced.addListener(notify);
     chrome.tabs.onUpdated.addListener((_id, info, tab) => {
       if (mine(tab.windowId) && ('url' in info || 'title' in info)) notify();
     });
   }
 
-  return { list, current, open, search, activate, onChange };
+  return { list, current, open, search, activate, onChange, clear };
 }

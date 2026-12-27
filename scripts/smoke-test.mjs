@@ -61,7 +61,7 @@ async function openBookmark(url) {
   await sleep(500);
 }
 
-/** 一覧の検索欄に入力する（結果は 150ms 後に描画される） */
+/** 一覧の検索欄に入力する */
 async function search(text) {
   await panel.evaluate(`(() => {
     const q = document.getElementById('q');
@@ -429,11 +429,55 @@ try {
   );
   const tabCount = await panel.evaluate("document.querySelectorAll('#dock .dock-item').length");
   check('#11 dock lists the open pages', tabCount >= 2, `pages=${tabCount}`);
+  await panel.evaluate(
+    "window.savedTabs = [...document.querySelectorAll('#dock .dock-item')]; true",
+  );
   const switched = await clickDock(base2);
   check(
     '#11 dock switches pages without reloading',
     switched && (await logs()).logs.filter((entry) => entry.path === '/page-b').length === 1,
   );
+  await submitAddress(`${base2}/page-b`);
+  await sleep(350);
+  check(
+    'reselecting the exact URL keeps the document and switching reuses tab controls',
+    (await logs()).logs.filter((entry) => entry.path === '/page-b').length === 1 &&
+      (await panel.evaluate(
+        "savedTabs.every(item => item.isConnected) && document.querySelectorAll('#dock [aria-current]').length === 1",
+      )),
+  );
+  const suspend = async (choice) => {
+    await panel.evaluate(`(() => {
+      document.getElementById('overflow').click();
+      document.getElementById('suspend-others').click();
+      document.querySelector('#suspend-dialog button[value="${choice}"]').click();
+    })()`);
+    await waitFor(() => panel.evaluate("!document.getElementById('suspend-dialog').open"));
+  };
+  await suspend('cancel');
+  check(
+    'cancelling suspension keeps every document',
+    await panel.evaluate(`document.querySelectorAll('#frames iframe').length === ${tabCount}`),
+  );
+  await suspend('suspend');
+  await waitFor(() => panel.evaluate("document.querySelectorAll('#frames iframe').length === 1"));
+  check(
+    'suspending background tabs keeps the active document and tab shortcuts',
+    (await title()) === '/page-b' &&
+      (await panel.evaluate(`document.querySelectorAll('#dock [data-suspended]').length === ${tabCount - 1} &&
+        document.getElementById('suspend-others').hidden && savedTabs.every(item => item.isConnected)`)),
+  );
+  await clickDock(server.base);
+  await waitFor(async () => (await title()) === '/page-a');
+  check(
+    'selecting a suspended tab reloads just that page',
+    (await logs()).logs.filter((entry) => entry.path === '/page-a').length === 2 &&
+      (await logs()).logs.filter((entry) => entry.path === '/page-b').length === 1 &&
+      (await panel.evaluate(
+        "!!document.querySelector('#dock .current[data-alive]:not([data-suspended])')",
+      )),
+  );
+  await panel.evaluate('delete window.savedTabs');
 
   // #11 back moves the visible page. history.back() walks the panel's joint session
   // history, so it would undo B's later pushState and leave the visible page A unchanged.
@@ -815,10 +859,7 @@ try {
     if (d && !d.open) d.querySelector('summary').click();
   })()`);
   await waitFor(
-    () =>
-      panel.evaluate(
-        `document.querySelectorAll('details[data-id="${largeFolderId}"] .bm').length >= 600`,
-      ),
+    () => panel.evaluate(`!!document.querySelector('details[data-id="${largeFolderId}"] .bm')`),
     { timeout: 10000 },
   );
   const marked = await panel.evaluate(`(() => {
@@ -846,8 +887,41 @@ try {
       `getComputedStyle(document.querySelector('details[data-id="${largeFolderId}"] .bm')).contentVisibility`,
     )) === 'auto',
   );
+  const large = `details[data-id="${largeFolderId}"]`;
+  const visibleRows = await panel.evaluate(`document.querySelectorAll('${large} .bm').length`);
+  check(
+    'only nearby rows of a large folder are mounted',
+    visibleRows > 0 && visibleRows < 200,
+    `mounted=${visibleRows}/600`,
+  );
+  const scrolled = await panel.evaluate(`(() => {
+    const tree = document.getElementById('tree');
+    const folder = tree.querySelector('${large}');
+    folder.lastElementChild.scrollIntoView({block:'end'});
+    return tree.scrollHeight;
+  })()`);
+  await waitFor(() => panel.evaluate(`!!document.querySelector('${large} [href$="/large/599"]')`));
+  check(
+    'the last row scrolls into view without changing the tree height',
+    await panel.evaluate(`
+    document.getElementById('tree').scrollHeight === ${scrolled} &&
+    !document.querySelector('${large} [href$="/large/0"]')`),
+  );
+  await panel.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  check(
+    'keyboard navigation can enter an unmounted group',
+    await panel.evaluate(`(() => {
+    const folder = document.querySelector('${large}');
+    const summary = folder.firstElementChild;
+    summary.focus();
+    summary.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight',bubbles:true}));
+    return document.activeElement.href?.endsWith('/large/0');
+  })()`),
+  );
+  await panel.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await panel.evaluate("document.getElementById('tree').scrollTop = 5000");
   await search('large-item');
-  await sleep(500);
+  await waitFor(() => panel.evaluate("Boolean(document.getElementById('more'))"));
   const moreCount = await panel.evaluate(`document.getElementById('more')?.textContent ?? ''`);
   check(
     '#10 search results offer Show more beyond 200',
@@ -878,8 +952,25 @@ try {
       pagination.finished,
     JSON.stringify(pagination),
   );
+  await panel.evaluate(
+    `chrome.bookmarks.update(${JSON.stringify(extra.id)}, {title:'large-item renamed'})`,
+  );
+  check(
+    'a bookmark edit updates the current search without retyping',
+    await waitFor(() =>
+      panel.evaluate("document.getElementById('more')?.textContent.includes('401')"),
+    ).catch(() => false),
+  );
   await search('');
-  await sleep(700);
+  check(
+    'clearing search restores the scroll position inside an expanded folder',
+    await waitFor(
+      () =>
+        panel.evaluate(`Boolean(document.querySelector('${large} .bm')) &&
+        Math.abs(document.getElementById('tree').scrollTop - 5000) < 8`),
+      { timeout: 4000 },
+    ).catch(() => false),
+  );
   await panel.evaluate(`Promise.all([
     chrome.bookmarks.removeTree(${JSON.stringify(largeFolderId)}),
     chrome.bookmarks.remove(${JSON.stringify(extra.id)}),

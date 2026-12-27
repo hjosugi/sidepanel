@@ -1,6 +1,6 @@
 {
   "name": "sidepanel-bookmarks",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -13,6 +13,7 @@
     "lint": "node scripts/lint.mjs && biome check .",
     "format": "biome check --write .",
     "test": "node scripts/smoke-test.mjs",
+    "bench": "node scripts/bench.mjs",
     "test:unit": "node --test test/*.test.mjs",
     "compat": "node scripts/compat-check.mjs",
     "release:check": "pnpm run lint && pnpm run test:unit && pnpm run test",

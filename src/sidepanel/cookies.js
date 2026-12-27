@@ -7,10 +7,10 @@ function safePath(path) {
   return path.split(/[?#]/)[0] || '/';
 }
 
-function httpOrigin(value) {
+function httpUrl(value) {
   try {
     const url = new URL(value);
-    return /^https?:$/.test(url.protocol) ? url.origin : null;
+    return /^https?:$/.test(url.protocol) ? url : null;
   } catch {
     return null;
   }
@@ -102,7 +102,7 @@ export function parseCookieWrite(base, cookieString, now = Date.now()) {
 
 export function createCookieBridge({ getPages }) {
   function sendJar(page, url = page.url) {
-    const origin = httpOrigin(url);
+    const origin = httpUrl(url)?.origin;
     if (!origin || !page?.iframe?.contentWindow) return;
     chrome.cookies
       .getAll({ url })
@@ -118,14 +118,27 @@ export function createCookieBridge({ getPages }) {
       .catch(() => {});
   }
 
-  function pushAll() {
-    for (const page of getPages()) sendJar(page);
+  // 通常タブを含む全サイトの変更が届く。関係するページの更新だけを短時間まとめる。
+  const pending = new Set();
+  let timer;
+  function scheduleRefresh(domain, hostOnly) {
+    const host = domain.replace(/^\./, '');
+    for (const page of getPages()) {
+      if (!page.iframe) continue;
+      const name = httpUrl(page.url)?.hostname;
+      if (!name) continue;
+      if (name === host || (!hostOnly && name.endsWith(`.${host}`))) pending.add(page);
+    }
+    if (timer || !pending.size) return;
+    timer = setTimeout(() => {
+      timer = null;
+      for (const page of pending) sendJar(page);
+      pending.clear();
+    }, 50);
   }
 
-  let timer;
-  chrome.cookies.onChanged.addListener(() => {
-    clearTimeout(timer);
-    timer = setTimeout(pushAll, 50);
+  chrome.cookies.onChanged.addListener(({ cookie }) => {
+    if (!cookie.httpOnly) scheduleRefresh(cookie.domain, cookie.hostOnly);
   });
 
   async function write(base, cookieString) {
@@ -133,7 +146,8 @@ export function createCookieBridge({ getPages }) {
     if (!change) return;
     if (change.remove) await chrome.cookies.remove(change.remove).catch(() => {});
     else await chrome.cookies.set(change.set).catch(() => {});
-    pushAll();
+    // 同じ値の再設定や書き込み失敗では onChanged が届かないこともある。
+    scheduleRefresh(change.set?.domain ?? new URL(base).hostname, !change.set?.domain);
   }
 
   /** パネル直下のフレームからの Cookie メッセージなら処理して true を返す。 */

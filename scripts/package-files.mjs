@@ -26,6 +26,8 @@ export const PACKAGE_FILES = [
   'src/sidepanel/dock.js',
   'src/sidepanel/embedding.js',
   'src/sidepanel/net.js',
+  'src/sidepanel/row-groups.js',
+  'src/sidepanel/search.js',
   'src/sidepanel/sidepanel.css',
   'src/sidepanel/sidepanel.html',
   'src/sidepanel/sidepanel.js',
