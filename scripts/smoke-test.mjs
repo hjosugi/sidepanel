@@ -971,6 +971,16 @@ try {
       { timeout: 4000 },
     ).catch(() => false),
   );
+  await panel.evaluate(`document.querySelector('${large}').open = false`);
+  await waitFor(() => panel.evaluate(`document.querySelector('${large}').childElementCount === 1`));
+  await panel.evaluate(`document.querySelector('${large}').open = true`);
+  await waitFor(() => panel.evaluate(`!!document.querySelector('${large} .row-group')`));
+  check(
+    'closing a folder releases rows and reopening restores one copy of every group',
+    await panel.evaluate(
+      `document.querySelectorAll('${large} .row-group').length === Math.ceil(600 / 48)`,
+    ),
+  );
   await panel.evaluate(`Promise.all([
     chrome.bookmarks.removeTree(${JSON.stringify(largeFolderId)}),
     chrome.bookmarks.remove(${JSON.stringify(extra.id)}),
@@ -1419,6 +1429,145 @@ try {
     await panel.evaluate(
       "document.body.classList.contains('list') && document.getElementById('move-to-tab').disabled && !document.querySelector('#frames iframe')",
     ),
+  );
+
+  // One-shot idle checks use the real frame and tracker. Advance only the 5 min panel timer.
+  await patchSettings({ maxPages: 3 });
+  const draftUrl = `${server.base}/draft`;
+  const idleUrl = `${base2}/unused`;
+  const currentUrl = `${server.base.replace('127.0.0.1', '127.0.0.3')}/current`;
+  await panel.evaluate(`window.idleChecks = [];
+    window.realTimeout = window.setTimeout;
+    window.setTimeout = (fn, delay, ...args) => {
+      if (delay !== 300000) return realTimeout(fn, delay, ...args);
+      idleChecks.push(fn);
+      return realTimeout(fn, delay);
+    }; true`);
+  await submitAddress(draftUrl);
+  await waitFor(async () => (await title()) === '/draft');
+  const draftTarget = await waitFor(async () =>
+    (await listTargets(brave.port)).find(
+      (target) => target.type === 'iframe' && target.url === draftUrl,
+    ),
+  );
+  const draft = await Cdp.connect(draftTarget.webSocketDebuggerUrl);
+  try {
+    await panel.evaluate(`window.countReports = ({ data }) => {
+      if (data?.__sidepanel === 1 && ['page', 'navigating'].includes(data.type)) ++window.reports;
+    };
+    window.reports = 0;
+    addEventListener('message', countReports);
+    window.moveLabel = document.getElementById('move-to-tab').title;`);
+    await draft.evaluate(`for (let i = 0; i < 100; ++i) {
+      history.replaceState({}, '', i === 99 ? '/draft' : '/draft?i=' + i);
+      document.title = 'change ' + i;
+    }`);
+    await waitFor(async () => (await title()) === 'change 99');
+    check(
+      'a burst of SPA updates delivers the final URL and title in one report',
+      await panel.evaluate(`removeEventListener('message', countReports);
+        reports === 1 && document.getElementById('address').title === '${draftUrl}'`),
+    );
+    await draft.evaluate("document.title = '/draft'");
+    await waitFor(async () => (await title()) === '/draft');
+    await draft.evaluate("document.getElementById('input').focus()");
+    await draft.evaluate("document.execCommand('insertText', false, 'unfinished')");
+    await waitFor(
+      () => panel.evaluate("document.getElementById('move-to-tab').title !== moveLabel"),
+      { timeout: 2000 },
+    );
+    await panel.evaluate("document.getElementById('ua').click()");
+    await waitFor(() => panel.evaluate("document.getElementById('replace-dialog').open"));
+    await panel.evaluate("document.querySelector('#replace-dialog [value=cancel]').click()");
+    const opened = await openedUrls(['move-to-tab']);
+    check(
+      'cancelling layout change and opening the URL in a browser tab keep the draft',
+      opened[0] === draftUrl &&
+        (await title()) === '/draft' &&
+        (await draft.evaluate("document.getElementById('input').value")) === 'unfinished',
+    );
+    await draft.evaluate("document.querySelector('a').click()");
+    await waitFor(async () => (await title()) === '/next');
+    await panel.evaluate("document.getElementById('back').click()");
+    await waitFor(async () => (await title()) === '/draft');
+    check(
+      'back preserves the edit guard when the browser restores a form without an input event',
+      (await panel.evaluate("document.getElementById('move-to-tab').title !== moveLabel")) &&
+        (await draft.evaluate("document.getElementById('input').value")) === 'unfinished',
+    );
+    await submitAddress(idleUrl);
+    await waitFor(async () => (await title()) === '/unused');
+    await submitAddress(currentUrl);
+    await waitFor(async () => (await title()) === '/current');
+    await panel.evaluate(
+      'window.setTimeout = realTimeout; idleChecks.splice(0).forEach(fn => fn())',
+    );
+    await waitFor(() => panel.evaluate("!!document.querySelector('#dock [data-suspended]')"), {
+      timeout: 5000,
+    });
+    check(
+      'idle suspension releases the untouched frame and keeps the draft and active page',
+      (await panel.evaluate(`document.querySelectorAll('#frames iframe').length === 2 &&
+        document.querySelector('#dock [data-suspended]').dataset.url === '${idleUrl}'`)) &&
+        (await title()) === '/current' &&
+        (await draft.evaluate("document.getElementById('input').value")) === 'unfinished',
+    );
+    await panel.evaluate("document.querySelector('#dock .current .dock-close').click()");
+    check(
+      'closing the active page never wakes a suspended tab',
+      (await title()) === '/draft' &&
+        (await panel.evaluate("document.querySelectorAll('#frames iframe').length === 1")),
+    );
+    await clickDock(base2);
+    await waitFor(async () => (await title()) === '/unused');
+    await patchSettings({ maxPages: 2 });
+    await submitAddress(currentUrl);
+    check(
+      'the tab limit cannot silently discard the only background draft',
+      (await panel.evaluate(
+        "!document.getElementById('action-error').hidden && document.querySelectorAll('#frames iframe').length === 2",
+      )) &&
+        (await title()) === '/unused' &&
+        (await draft.evaluate("document.getElementById('input').value")) === 'unfinished',
+    );
+    await panel.evaluate(
+      `document.querySelector('#dock [data-url="${draftUrl}"] .dock-close').click()`,
+    );
+    await panel.evaluate("document.querySelector('#replace-dialog [value=cancel]').click()");
+    await clickDock(server.base);
+    await panel.evaluate("document.getElementById('reload').click()");
+    await waitFor(() => panel.evaluate("document.getElementById('replace-dialog').open"));
+    await panel.evaluate("document.querySelector('#replace-dialog [value=cancel]').click()");
+    check(
+      'close and reload both allow cancelling before losing edits',
+      (await draft.evaluate("document.getElementById('input').value")) === 'unfinished',
+    );
+    await panel.evaluate("document.getElementById('menu-close-page').click()");
+    await waitFor(() => panel.evaluate("document.getElementById('replace-dialog').open"));
+    await panel.evaluate("document.querySelector('#replace-dialog [value=replace]').click()");
+    await waitFor(async () => (await title()) === '/unused');
+  } finally {
+    draft.close();
+  }
+  await submitAddress(currentUrl);
+  await waitFor(async () => (await title()) === '/current');
+  check(
+    'closing a tab makes room for a retry',
+    await panel.evaluate("document.getElementById('action-error').hidden"),
+  );
+  // Emulate a renderer with no listener. No tracker receives the reload message.
+  await panel.evaluate(`new Promise(resolve => {
+    window.lost = document.querySelector('#frames iframe:not([hidden])');
+    lost.addEventListener('load', () => resolve(true), { once: true });
+    lost.src = 'about:blank';
+  })`);
+  await panel.evaluate("document.getElementById('reload').click()");
+  await waitFor(() => panel.evaluate('!lost.isConnected'), { timeout: 5000 });
+  await waitFor(async () => (await title()) === '/current');
+  check(
+    'reload recreates an unresponsive frame exactly once without losing other tabs',
+    (await logs()).logs.filter((entry) => entry.path === '/current').length === 3 &&
+      (await panel.evaluate("document.querySelectorAll('#frames iframe').length === 2")),
   );
 
   check('no uncaught errors in the side panel', errors.length === 0, errors.join(' | '));

@@ -68,12 +68,14 @@ export function createDock({
     return tab;
   }
 
-  function setLabel(tab, label) {
+  function setLabel(tab, name, suspended = false) {
+    // 狭いタブでもページ名が見えるよう、休止状態は破線と読み上げ・ツールチップで伝える。
+    const label = suspended ? t('tab.suspended', { name }) : name;
     if (tab.title !== label) {
       tab.title = label;
       tab.firstElementChild.setAttribute('aria-label', label);
       const text = tab.querySelector('.dock-title');
-      if (text) text.textContent = label;
+      if (text) text.textContent = name;
     }
     const close = tab.querySelector('.dock-close');
     if (!close) return;
@@ -85,7 +87,7 @@ export function createDock({
 
   function updateLabel(page, label) {
     const tab = findItem({ pageId: String(page.id) });
-    if (tab) setLabel(tab, label);
+    if (tab) setLabel(tab, label, !page.iframe);
   }
 
   function newTabButton() {
@@ -134,7 +136,7 @@ export function createDock({
         Object.assign(tab.querySelector('img'), iconSources(url));
       }
       const name = page ? state.label(page) : pin.name || url;
-      setLabel(tab, page && !page.iframe ? t('tab.suspended', { name }) : name);
+      setLabel(tab, name, page && !page.iframe);
       if (page && tab.dataset.pageId !== String(page.id)) {
         tab.dataset.pageId = String(page.id);
       } else if (!page && tab.hasAttribute('data-page-id')) {

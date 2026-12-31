@@ -2,13 +2,14 @@
 // 入れ子の iframe では ancestorOrigins が 2 つ以上になるので何もしない。
 (() => {
   const ancestors = location.ancestorOrigins;
-  if (ancestors.length !== 1 || !ancestors[0].startsWith('chrome-extension://')) return;
+  if (ancestors.length !== 1 || ancestors[0] !== `chrome-extension://${chrome.runtime.id}`) return;
 
   const panelOrigin = ancestors[0];
   const navigation = window.navigation;
 
   let lastTitle = null;
   let observer;
+  let reportTimer;
 
   function send(type, extra) {
     try {
@@ -29,22 +30,27 @@
     );
   }
 
-  function report(extra) {
+  function report() {
+    reportTimer = undefined;
     lastTitle = document.title;
     send('page', {
       url: location.href,
-      title: document.title,
+      title: lastTitle,
       canGoBack: navigation ? navigation.canGoBack : undefined,
       canGoForward: navigation ? navigation.canGoForward : undefined,
       challenge: isChallenge(),
-      ...extra,
     });
+  }
+
+  // 1 回の SPA 遷移で history、Navigation API、タイトルの通知が重なる。
+  // 裏のフレームでも動くタイマーでまとめ、最後の URL と履歴を一緒に読む。
+  function scheduleReport() {
+    reportTimer ??= setTimeout(report, 16);
   }
 
   function reportTitle() {
     if (document.title === lastTitle) return;
-    lastTitle = document.title;
-    report();
+    scheduleReport();
   }
 
   function watchTitle() {
@@ -107,6 +113,35 @@
     }
   }
 
+  // 画面内で操作した文書は自動休止しない。入力内容は取得しない。
+  let interacted = false;
+  let edited = false;
+  for (const type of ['input', 'change', 'pointerdown', 'keydown', 'wheel', 'touchstart']) {
+    addEventListener(
+      type,
+      () => {
+        interacted = true;
+        if (!edited && (type === 'input' || type === 'change')) {
+          edited = true;
+          send('edited');
+        }
+      },
+      { capture: true, once: true, passive: true },
+    );
+  }
+
+  function canSuspend() {
+    if (interacted || navigator.userActivation.hasBeenActive || document.readyState !== 'complete')
+      return false;
+    if (navigation?.canGoBack || navigation?.canGoForward) return false;
+    if (scrollX || scrollY || document.pictureInPictureElement || document.fullscreenElement)
+      return false;
+    for (const media of document.querySelectorAll('video, audio')) {
+      if (!media.paused || media.currentTime > 0 || media.srcObject) return false;
+    }
+    return true;
+  }
+
   addEventListener('message', (event) => {
     if (event.source !== parent || event.origin !== panelOrigin) return;
     const data = event.data;
@@ -114,15 +149,20 @@
     if (data.type === 'command') {
       if (data.command === 'back') traverse(-1);
       else if (data.command === 'forward') traverse(1);
-      else if (data.command === 'reload') location.reload();
+      else if (data.command === 'reload') {
+        send('reloading');
+        location.reload();
+      } else if (data.command === 'check-idle' && canSuspend()) {
+        send('idle', { request: data.request, url: location.href });
+      }
     } else if (data.type === 'nested-blocked') {
       blockNested(data.url);
     }
   });
 
-  addEventListener('__sidepanel-location', () => report());
-  addEventListener('popstate', () => report());
-  addEventListener('hashchange', () => report());
+  addEventListener('__sidepanel-location', scheduleReport);
+  addEventListener('popstate', scheduleReport);
+  addEventListener('hashchange', scheduleReport);
   // パネルのページは iframe なので、ページ自身が別のサイトへ移ると SameSite=Lax / Strict の
   // Cookie が送られず、応答の Set-Cookie も保存されない。ログインの途中で state を失い、
   // invalid_state になる。パネルが始めた遷移は通常のタブと同じ扱いになるので、
@@ -151,18 +191,20 @@
     // リンクやフォームから始まる 302 も、パネルのどのページの遷移か照合できるようにする。
     navigation.addEventListener('navigate', (event) => {
       if (handOff(event)) return;
-      if (event.downloadRequest === null) {
+      if (!event.destination.sameDocument && event.downloadRequest === null) {
+        clearTimeout(reportTimer);
+        reportTimer = undefined;
         send('navigating', { url: event.destination.url, kind: event.navigationType });
       }
     });
-    navigation.addEventListener('navigatesuccess', () => report());
-    navigation.addEventListener('navigateerror', () => report());
+    navigation.addEventListener('navigatesuccess', scheduleReport);
+    navigation.addEventListener('navigateerror', scheduleReport);
     navigation.addEventListener('currententrychange', reportTitle);
   }
 
   addEventListener('DOMContentLoaded', () => {
     watchTitle();
-    report();
+    scheduleReport();
   });
   addEventListener('load', () => send('loaded'));
   addEventListener('pageshow', () => send('loaded'));

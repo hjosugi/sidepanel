@@ -5,7 +5,9 @@
 
 [![Chrome Web Store](https://img.shields.io/chrome-web-store/v/idjfdgpakkmopepemimbpaaippmichdf?label=Chrome%20Web%20Store)](https://chromewebstore.google.com/detail/idjfdgpakkmopepemimbpaaippmichdf)
 
-A zero-build Chrome MV3 extension that puts your bookmarks in the side panel and opens pages **inside the panel**, like the Edge sidebar. The UI is English by default and can be switched to Japanese at runtime.
+Read a bookmark or another page beside your work without leaving the current tab.
+Switch between sites in the panel while untouched pages can go to sleep to free memory.
+This Chrome MV3 extension requires no build. The interface is available in English and Japanese.
 
 ## Features
 
@@ -14,7 +16,7 @@ A zero-build Chrome MV3 extension that puts your bookmarks in the side panel and
 - Choose **Open current browser tab in panel** from the list or ⋯ to open the active tab's URL beside it. The list also shows the other tabs in that window. Ctrl / Cmd / Shift / middle click on a listed tab switches to it
 - Search bookmarks and open tabs (Enter opens the first match, or the typed address when nothing matches; "Show more" reveals the rest)
 - Open a bookmark in the panel; Ctrl / Cmd / Shift / middle click still opens a normal tab
-- Use ↗ in the toolbar to move the displayed page to a new browser tab. The panel tab closes once the browser opens the URL. To keep both, choose **Open a copy in a new browser tab** from ⋯
+- Use ↗ in the toolbar to move the displayed page to a new browser tab. Once the browser opens the URL, the panel tab closes unless the panel detected edits. In that case your input stays in the panel. To keep both, choose **Open a copy in a new browser tab** from ⋯
 - Zoom pages in the panel like browser zoom (50–200%): − / + in the ⋯ menu, or <kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> / <kbd>Ctrl</kbd>+<kbd>0</kbd> while the panel has focus. The zoom is remembered per site; the default zoom is in Settings
 - Enter a URL or search Google from the address bar (<kbd>Ctrl</kbd>+<kbd>L</kbd> or <kbd>Alt</kbd>+<kbd>D</kbd>). Results open in the panel. The bookmark list uses the same search engine. To use Bing, select it under **Settings → Web search engine**
 - Tab strip under the toolbar, like a browser: each open page is a tab with its favicon, title and ✕ (middle click closes too), and + opens the list to pick another page
@@ -22,7 +24,9 @@ A zero-build Chrome MV3 extension that puts your bookmarks in the side panel and
 - Choose what the panel shows when it opens: the last page, bookmarks and tabs, or a specific page (like a home page)
 - Desktop layout by default. Switch a site to mobile layout with 📱 in the toolbar (🖥 switches it back); the panel then sends a mobile UA, Client Hints and `navigator.userAgent` for that site, and remembers the choice. To use mobile layout for every site, turn it on in Settings
 - Hard reload: <kbd>Shift</kbd>+click reload, ⋯ → Hard reload, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> / <kbd>Shift</kbd>+<kbd>F5</kbd> while the panel has focus. It recreates the page's frame and fetches its files again without the cache, for a site that fails to load after an update. <kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>F5</kbd> reload the page instead of the panel
-- Keep several pages alive (3 by default, 1–5 in Settings). Switching tabs keeps each page as it was, so Gmail ⇄ Claude ⇄ Keep switches without reloading
+- Keep several pages open (3 by default, 1–5 in Settings). After 5 minutes in the background, untouched panel tabs can be suspended. Pages stay open if the panel detects interaction, scrolling, media playback or a sign-in screen, or if the page does not respond. Select a suspended tab to reload it. At the limit, suspended tabs close first, then older pages without detected edits. If no tab can be closed safely, save your work and close a tab before retrying
+- If the panel detects edits, it asks before closing, reloading, switching layout or opening another URL over that page. It cannot tell whether your edits were saved. Save your work before closing the entire panel.
+- The panel skips page transition animations on www.youtube.com to avoid a rendering crash. Use Reload to reopen an unresponsive page without restarting the panel
 - Enter the exact URL of a loaded panel page or select it from the open browser tabs to resume the page with your draft intact. Use Reload when you want to refresh it
 - To free memory, choose **⋯ → Suspend other panel tabs** and confirm. Your current page stays open. Other panel tabs stop running and may lose unsaved input. A dashed line marks each suspended tab. Select it to reload the page. Ordinary browser tabs are unaffected
 - Claude's chat list works in the panel: Claude hides it inside frames, so for the sites in Settings (Claude by default) the panel hides that the page is in a frame

@@ -180,7 +180,7 @@ body.list #menu .close {
 .menu-item svg {
   flex: none;
 }
-#suspend-dialog {
+dialog {
   box-sizing: border-box;
   width: min(24rem, 100% - 24px);
   padding: 16px;
@@ -191,13 +191,13 @@ body.list #menu .close {
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
-#suspend-dialog form > div {
+dialog form > div {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
 }
-#suspend-dialog button {
+dialog button {
   width: auto;
   min-height: 32px;
   height: auto;
@@ -205,7 +205,7 @@ body.list #menu .close {
   border: 1px solid var(--line);
   color: var(--fg);
 }
-#suspend-dialog button[value="suspend"] {
+dialog button:not([value="cancel"]) {
   background: var(--fg);
   color: var(--bg);
 }
@@ -328,7 +328,8 @@ iframe {
 iframe.loaded {
   background: #fff;
 }
-iframe[hidden] {
+iframe[hidden],
+body.list #frames {
   display: none;
 }
 

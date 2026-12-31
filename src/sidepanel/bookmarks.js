@@ -24,6 +24,7 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
   const expanded = new Set((readLocal('open', ['1']) ?? ['1']).map(String));
   let dirty = true;
   let renderSeq = 0;
+  let folderSeq = 0;
   let renderedQuery = '';
   let rootCache;
   let listScroll = 0;
@@ -134,19 +135,22 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
 
   async function loadFolder(d, cached) {
     if (d.dataset.loaded) return;
-    d.dataset.loaded = '1';
+    // 閉じて開き直すと、前の取得結果が後から届くことがある。
+    const request = String(++folderSeq);
+    d.dataset.loaded = request;
     const id = d.dataset.id;
     let children;
     try {
       children = cached ?? (await chrome.bookmarks.getChildren(id));
     } catch {
+      if (!d.isConnected || d.dataset.loaded !== request) return;
       delete d.dataset.loaded;
       expanded.delete(id);
       persistExpanded();
       d.open = false;
       return;
     }
-    if (!d.isConnected) return;
+    if (!d.isConnected || !d.open || d.dataset.loaded !== request) return;
     groups.append(d, children, item);
     navigation.reset();
     updateEmpty();
@@ -301,18 +305,27 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
       invalidateFolder(id);
       return;
     }
-    if (!d.dataset.loaded) return;
+    const request = d.dataset.loaded;
+    if (!request) return;
     const seq = renderSeq;
     let children;
     try {
       children = await chrome.bookmarks.getChildren(id);
     } catch {
+      if (!d.isConnected || d.dataset.loaded !== request) return;
       expanded.delete(id);
       persistExpanded();
       d.open = false;
       return;
     }
-    if (seq !== renderSeq || !d.isConnected || refreshTimers.has(id)) return;
+    if (
+      seq !== renderSeq ||
+      !d.isConnected ||
+      !d.open ||
+      d.dataset.loaded !== request ||
+      refreshTimers.has(id)
+    )
+      return;
     groups.forget(d);
     for (const el of folderChildren(d)) el.remove();
     groups.append(d, children, item);
@@ -444,13 +457,18 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
           tabsOpen = d.open;
           writeLocal('tabsOpen', tabsOpen);
         }
-        if (d.open && d.childElementCount === 1) renderTabs();
+        if (!d.open) invalidateFolder(id);
+        else if (d.childElementCount === 1) {
+          if (q.value.trim()) render();
+          else renderTabs();
+        }
         return;
       }
       if (d.open) expanded.add(id);
       else expanded.delete(id);
       persistExpanded();
       if (d.open) loadFolder(d);
+      else invalidateFolder(id);
     },
     true,
   );
@@ -558,7 +576,7 @@ export function createBookmarks({ tabs, onOpen, getSearchEngine }) {
         groups.forget(tree);
         tree.replaceChildren();
         navigation.reset();
-      }, 60000);
+      }, 5000);
     },
     updateLanguage() {
       updateWebSearch();

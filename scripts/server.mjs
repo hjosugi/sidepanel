@@ -36,6 +36,14 @@ export async function startServer() {
 
     logs.push({ url: req.url, path, headers: { ...req.headers } });
 
+    if (path === '/draft') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(
+        '<!doctype html><title>/draft</title><textarea id="input"></textarea><a href="/next">Next</a>',
+      );
+      return;
+    }
+
     if (path === '/login-source') {
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end(`<!doctype html><title>${loginComplete ? 'Signed in' : '/login-source'}</title>
